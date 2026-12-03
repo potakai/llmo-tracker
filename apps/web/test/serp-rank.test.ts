@@ -42,6 +42,14 @@ describe('competitorRankState（Google の順位のセルに何を出すか）',
     })
   })
 
+  it('自然検索の件数が空（件数を保存する前の結果）なら、「未計測」になる', () => {
+    const before = { ...serp, organicCount: null }
+
+    expect(competitorRankState(before, { id: 'outside', domain: 'outside.example' })).toEqual({
+      kind: 'notMeasured',
+    })
+  })
+
   it('順位があれば、その順位になる', () => {
     expect(competitorRankState(serp, { id: 'ranked', domain: 'ranked.example' })).toEqual({
       kind: 'ranked',
@@ -61,6 +69,12 @@ describe('brandRankState（自社の順位のセルに何を出すか）', () =>
     const serp = { organicCount: 0, brandRank: { rank: null, matchedDomain: 'maru.example' } }
 
     expect(brandRankState(serp, 'maru.example')).toEqual({ kind: 'notFound', organicCount: 0 })
+  })
+
+  it('自然検索の件数が空（件数を保存する前の結果）なら、「未計測」になる', () => {
+    const serp = { organicCount: null, brandRank: { rank: null, matchedDomain: 'maru.example' } }
+
+    expect(brandRankState(serp, 'maru.example')).toEqual({ kind: 'notMeasured' })
   })
 
   it('自社のドメインが未設定なら、「ドメイン未設定」になる', () => {
@@ -93,12 +107,6 @@ describe('rankLabel（順位のセルの文言）', () => {
     expect(rankLabel({ kind: 'notFound', organicCount: 0 })).toEqual({
       text: '検索結果なし',
       note: '自然検索の結果が出なかった',
-    })
-  })
-
-  it('件数が分からない古い結果では、件数を出さずに「上位に入っていない」と出る', () => {
-    expect(rankLabel({ kind: 'notFound', organicCount: null })).toEqual({
-      text: '上位に入っていない',
     })
   })
 

@@ -10,13 +10,16 @@ export type SavedRank = {
 export type RankState =
   /** ドメインが未設定 */
   | { kind: 'noDomain' }
-  /** 結果を保存したあとに追加した競合や、あとからドメインを入れた・変えたもの。その結果では今のドメインで照合していない */
+  /**
+   * 結果を保存したあとに追加した競合や、あとからドメインを入れた・変えたもの。その結果では今のドメインで照合していない。
+   * 照合したドメイン・自然検索の件数を保存する前の結果も、ここに入れる（次の検索で埋まる）
+   */
   | { kind: 'notMeasured' }
   /**
    * 今のドメインで照合したが、取れた自然検索（organicCount 件）の中にない。
-   * 件数は、AI による概要などが枠を使うと 10 件より少ない。分からなければ null
+   * 件数は、AI による概要などが枠を使うと 10 件より少ない
    */
-  | { kind: 'notFound'; organicCount: number | null }
+  | { kind: 'notFound'; organicCount: number }
   | { kind: 'ranked'; rank: number }
 
 /** 保存済みの順位と今のドメインから、セルに出す状態を決める */
@@ -28,6 +31,8 @@ function rankState(
   if (!currentDomain) return { kind: 'noDomain' }
   // 照合したときのドメインが今と違えば（未設定だった・変えた）、その結果では照合していない
   if (!saved || saved.matchedDomain !== currentDomain) return { kind: 'notMeasured' }
+  // 件数を保存する前の結果では、見つからないときに何位までを見たか言えない
+  if (organicCount === null) return { kind: 'notMeasured' }
   return saved.rank === null
     ? { kind: 'notFound', organicCount }
     : { kind: 'ranked', rank: saved.rank }
@@ -72,8 +77,7 @@ export function rankLabel(state: RankState): RankLabel {
 }
 
 /** 見つからないときは、その日に取れた自然検索の件数に合わせて出す（10 件より少ない日がある） */
-function notFoundLabel(organicCount: number | null): RankLabel {
-  if (organicCount === null) return { text: '上位に入っていない' }
+function notFoundLabel(organicCount: number): RankLabel {
   if (organicCount === 0) return { text: '検索結果なし', note: '自然検索の結果が出なかった' }
   return { text: `上位${organicCount}位までに入っていない` }
 }

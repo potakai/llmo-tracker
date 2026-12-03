@@ -383,7 +383,7 @@ export const serpResult = pgTable(
     /** AI による概要が出たか（結果が出るまでは null） */
     aiOverviewPresent: boolean(),
     /**
-     * 取れた自然検索の件数（結果が出るまでは null）。上位 10 件を頼んでも、AI による概要などが枠を使うと
+     * 取れた自然検索の件数（結果が出るまでと、この列を足す前の結果は null。画面では「未計測」）。上位 10 件を頼んでも、AI による概要などが枠を使うと
      * 10 件より少ないことがある。自社・競合が見つからないときは「上位◯位までに入っていない」と出す
      */
     organicCount: smallint(),
@@ -425,7 +425,8 @@ export const serpEntity = pgTable(
     organicRank: smallint(),
     organicUrl: text(),
     /**
-     * 順位の照合に使ったドメイン（そのときの brand.domain / competitor.domain）。未設定で照合しなかったら null。
+     * 順位の照合に使ったドメイン（そのときの brand.domain / competitor.domain）。未設定で照合しなかったときと、
+     * この列を足す前の結果は null。
      * 今のドメインと違えば、その結果ではまだ今のドメインで照合していない（画面では「未計測」）
      */
     matchedDomain: text(),

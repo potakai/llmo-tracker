@@ -16,7 +16,7 @@ type Provider = 'openai' | 'gemini'
 /** キーワード 1 つ分の、Google の検索の結果（直近でいちばん新しい日のもの） */
 export type SerpRow = {
   searchedOn: string
-  /** 取れた自然検索の件数（この機能より前の結果で分からなければ null） */
+  /** 取れた自然検索の件数（件数を保存する前の結果では null。画面では「未計測」） */
   organicCount: number | null
   /** 自社の順位と、照合に使ったドメイン（自社の行がなければ null） */
   brandRank: SavedRank | null

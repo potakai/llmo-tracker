@@ -5,6 +5,7 @@ import type { FetchedTask, ParsedSerp, SerpMode, SerpProvider } from '@llmo/serp
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { db } from '@/lib/db'
+import { brandRankState, competitorRankState } from '@/lib/serp-rank'
 import { todayInTokyo } from '@/lib/stats'
 import { getSerpComparison } from '@/server/queries/serp'
 import { TestClient } from './helpers'
@@ -208,6 +209,33 @@ describe('GET /api/brands/:brandId/serp（Google との比較）', () => {
       organicCount: 0,
       brandRank: { rank: null, matchedDomain: 'maru.example.com' },
     })
+  })
+
+  it('自社・競合とも https://WWW.Example.com/ の形で登録しても、照合したドメインは今のドメインと同じとみなされる', async () => {
+    const client = new TestClient()
+    await client.signUp('serp-domain-notation')
+    await client.createOrganization('serp-domain-notation Inc')
+    const { json } = await client.post('/api/brands', {
+      name: '◯◯会計',
+      domain: 'https://WWW.Maru.Example.com/',
+      competitors: [{ name: '競合A', domain: 'https://WWW.A.Example/' }],
+      prompts: [{ text: '会計ソフト おすすめ', kind: 'keyword' }],
+      samplesPerPrompt: 1,
+    })
+    const brand = json.brand as {
+      id: string
+      domain: string
+      prompts: { id: string }[]
+      competitors: { id: string; domain: string }[]
+    }
+    const competitorA = brand.competitors[0]!
+    await saveSerp(brand.prompts[0]!.id, 'fake', todayInTokyo())
+
+    const res = await client.get(`/api/brands/${brand.id}/serp`)
+
+    const { serp } = res.json.rows[0]
+    expect(brandRankState(serp, brand.domain)).toEqual({ kind: 'ranked', rank: 2 })
+    expect(competitorRankState(serp, competitorA)).toEqual({ kind: 'ranked', rank: 5 })
   })
 
   it('他の組織のブランドは 404', async () => {
