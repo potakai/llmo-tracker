@@ -1,7 +1,7 @@
 import type { LlmMode } from '@llmo/llm'
 import { Hono } from 'hono'
 import { auth } from '@/lib/auth'
-import { getLlmPolicy } from '@/lib/llm'
+import { loadLlmPolicy } from '@/lib/live-policies'
 import type { AppEnv } from './context'
 import { isDemoOrganization } from './demo'
 import { selectSiteAuditDispatcher } from './dispatch'
@@ -13,6 +13,7 @@ import {
   requireOrg,
   resolveLlmMode,
 } from './middleware/auth'
+import { adminRoutes } from './routes/admin'
 import { brandRoutes } from './routes/brands'
 import { createRunRoutes } from './routes/runs'
 import { settingsRoutes } from './routes/settings'
@@ -32,10 +33,10 @@ export type AppDeps = {
    */
   dispatchSiteAudit?: (auditId: string) => Promise<void> | void
   /**
-   * 組織が本物の AI で計測しているか。省略すると LLM_MODE と LIVE_ORGANIZATION_IDS から決める
-   * （createLlmPolicy と同じ判定）。テストで live の組織を作るときに差し替える
+   * 組織が本物の AI で計測しているか。省略すると LLM_MODE と、管理者の画面の許可・LIVE_ORGANIZATION_IDS から決める
+   * （createLlmPolicy と同じ判定。リクエストごとに DB の許可を読む）。テストで live の組織を作るときに差し替える
    */
-  llmModeFor?: (organizationId: string) => LlmMode
+  llmModeFor?: (organizationId: string) => LlmMode | Promise<LlmMode>
 }
 
 /** デモのユーザーでも使ってよい Better Auth の書き込み系（ログイン・ログアウト・別アカウントの作成） */
@@ -50,10 +51,12 @@ const AUTH_WRITES_ALLOWED_FOR_DEMO = new Set([
  *
  * /api/auth/*  … Better Auth（サインアップ、ログイン、組織の作成など）
  * /api/brands  … ログイン済み＋組織を選択済みのときだけ通る。デモ組織は読み取りだけ
+ * /api/admin   … 運営者（ADMIN_USER_IDS）だけ。それ以外は 404
  */
 export function createApp(deps: AppDeps) {
   const llmMode = resolveLlmMode(
-    deps.llmModeFor ?? ((organizationId) => getLlmPolicy().modeFor(organizationId)),
+    deps.llmModeFor ??
+      (async (organizationId) => (await loadLlmPolicy(organizationId)).modeFor(organizationId)),
   )
   return new Hono<AppEnv>()
     .basePath('/api')
@@ -68,6 +71,7 @@ export function createApp(deps: AppDeps) {
       return auth.handler(c.req.raw)
     })
     .get('/health', (c) => c.json({ ok: true }))
+    .route('/admin', adminRoutes)
     .use('/brands/*', loadSession, requireAuth, requireOrg, blockDemoWrites, llmMode)
     .use('/brands', loadSession, requireAuth, requireOrg, blockDemoWrites, llmMode)
     .route('/brands', brandRoutes)

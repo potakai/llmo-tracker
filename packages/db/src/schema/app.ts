@@ -59,8 +59,14 @@ export const runStatusEnum = pgEnum('run_status', [
   'failed',
   'cancelled',
 ])
-/** run を取り消した理由。schedule_disabled = 配信する前に、ブランドの自動計測がオフになった */
-export const runCancelReasonEnum = pgEnum('run_cancel_reason', ['schedule_disabled'])
+/**
+ * run を取り消した理由。schedule_disabled = 配信する前に、ブランドの自動計測がオフになった、
+ * budget_exceeded = 始める前に、組織の月の費用の上限を超える見込みになった（本物の AI を呼ばずに止めた）
+ */
+export const runCancelReasonEnum = pgEnum('run_cancel_reason', [
+  'schedule_disabled',
+  'budget_exceeded',
+])
 export const resultStatusEnum = pgEnum('result_status', ['succeeded', 'failed'])
 export const sentimentEnum = pgEnum('sentiment', ['positive', 'neutral', 'negative'])
 /** unknown = まだ登録されていない会社・サービス */

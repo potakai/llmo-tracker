@@ -67,6 +67,12 @@ export const errors = {
       'SITE_AUDIT_ACTIVE',
       'サイト診断はすでに動いています。終わるまで待ってください',
     ),
+  demoCannotBeLive: () =>
+    new AppError(
+      400,
+      'DEMO_CANNOT_BE_LIVE',
+      'デモ組織は本物の AI・DataForSEO にできません。設定も変えられません',
+    ),
   duplicate: (what: string) => new AppError(409, 'DUPLICATE', `同じ${what}がすでにあります`),
 }
 

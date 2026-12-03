@@ -4,7 +4,12 @@ export {
   type DataForSeoOptions,
   toFetchedTask,
 } from './dataforseo'
-export { JAPAN_LOCATION_CODE, JAPANESE_LANGUAGE_CODE, STATUS } from './dataforseo-constants'
+export {
+  ESTIMATED_TASK_COST_USD,
+  JAPAN_LOCATION_CODE,
+  JAPANESE_LANGUAGE_CODE,
+  STATUS,
+} from './dataforseo-constants'
 export { buildFakeSerpResult, createFakeSerpProvider, FAKE_TASK_PREFIX, seededRandom } from './fake'
 export { parseSerpResult } from './parse'
 export { createSerpPolicy, createSerpPolicyWith, type SerpPolicy } from './policy'

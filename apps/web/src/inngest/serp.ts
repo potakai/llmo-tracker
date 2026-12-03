@@ -9,8 +9,7 @@ import {
   waitAndCollectSerpResults,
 } from '@llmo/runner'
 import { db } from '@/lib/db'
-import { getLlmPolicy } from '@/lib/llm'
-import { getSerpPolicy } from '@/lib/serp'
+import { loadLivePolicies, loadSerpPolicy } from '@/lib/live-policies'
 import { inngest } from './client'
 
 // 中身はすべて packages/runner にある。ここはそれを Inngest のステップに載せるだけ
@@ -30,11 +29,14 @@ const WAIT_BETWEEN_COLLECTS = '5m'
 /** 取りに行く回数の上限。5 分 × 12 回 = 1 時間（Standard queue の目標は 45 分以内） */
 const MAX_COLLECT_ROUNDS = 12
 
-const serpDeps = (): SerpDeps => ({
-  db,
-  serp: getSerpPolicy(),
-  extractorFor: (organizationId) => getLlmPolicy().llmFor(organizationId).extractor,
-})
+/**
+ * ステップの最初に 1 回呼ぶ。本物を使う許可を DB から読んでポリシーを作るので、管理者が許可を外したら、
+ * 次のステップから本物の DataForSEO（頼む・取りに行く）と本物の抽出器を呼ばない
+ */
+const serpDeps = async (): Promise<SerpDeps> => {
+  const { serp, llm } = await loadLivePolicies()
+  return { db, serp, extractorFor: (organizationId) => llm.llmFor(organizationId).extractor }
+}
 
 /**
  * 毎朝の Google の検索（日本時間 6 時）。キーワードの質問ごとに DataForSEO に検索を頼み、数分待って結果を取りに行く。
@@ -66,13 +68,13 @@ export const serpDailyFunction = inngest.createFunction(
   },
   async ({ event, step, logger }) => {
     const date = tokyoDate(new Date(event.ts ?? Date.now()))
-    const { claimed } = await step.run('claim', () =>
-      claimDailySerpTasks(db, date, getSerpPolicy().modeFor),
+    const { claimed } = await step.run('claim', async () =>
+      claimDailySerpTasks(db, date, (await loadSerpPolicy()).modeFor),
     )
 
     for (let slice = 1; ; slice += 1) {
-      const posted = await step.run(`post-${slice}`, () =>
-        postSerpTasks(serpDeps(), date, { budgetMs: SLICE_BUDGET_MS }),
+      const posted = await step.run(`post-${slice}`, async () =>
+        postSerpTasks(await serpDeps(), date, { budgetMs: SLICE_BUDGET_MS }),
       )
       if (posted.remaining === 0) break
     }
@@ -83,7 +85,8 @@ export const serpDailyFunction = inngest.createFunction(
         run: async (name, fn) => (await step.run(name, fn)) as Awaited<ReturnType<typeof fn>>,
         sleep: (name) => step.sleep(name, WAIT_BETWEEN_COLLECTS),
       },
-      (after) => collectSerpResults(serpDeps(), date, { budgetMs: SLICE_BUDGET_MS, after }),
+      async (after) =>
+        collectSerpResults(await serpDeps(), date, { budgetMs: SLICE_BUDGET_MS, after }),
       { maxRounds: MAX_COLLECT_ROUNDS },
     )
 

@@ -1,7 +1,7 @@
 import 'server-only'
 import { notFound } from 'next/navigation'
 import { cache } from 'react'
-import { getLlmPolicy } from '@/lib/llm'
+import { loadLlmPolicy } from '@/lib/live-policies'
 import { isDemoOrganization } from './demo'
 import { AppError } from './errors'
 import { findBrandInOrg } from './routes/brands'
@@ -17,12 +17,13 @@ export const loadBrandForPage = cache(async (rawBrandId: string) => {
   const parsed = brandParams.safeParse({ brandId: rawBrandId })
   if (!parsed.success) notFound()
   try {
-    const [brand, isDemo] = await Promise.all([
+    const [brand, isDemo, llmPolicy] = await Promise.all([
       findBrandInOrg(organizationId, parsed.data.brandId),
       isDemoOrganization(organizationId),
+      loadLlmPolicy(organizationId),
     ])
     // 本物の AI で計測している組織か（それ以外はフェイクの回答で、数字は動作確認用）
-    const llmMode = getLlmPolicy().modeFor(organizationId)
+    const llmMode = llmPolicy.modeFor(organizationId)
     return { organizationId, brand, isDemo, llmMode }
   } catch (error) {
     if (error instanceof AppError && error.status === 404) notFound()

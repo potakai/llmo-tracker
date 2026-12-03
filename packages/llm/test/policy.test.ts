@@ -26,6 +26,33 @@ describe('liveModeFor', () => {
   })
 })
 
+describe('liveModeFor（管理者の画面の許可）', () => {
+  const grants = new Set([ORG_A])
+
+  it('管理者の画面で本物にしてあれば、環境変数の一覧になくても live', () => {
+    const modeFor = liveModeFor({ LLM_MODE: 'live' }, grants)
+    expect(modeFor(ORG_A)).toBe('live')
+    expect(modeFor(ORG_B)).toBe('fake')
+  })
+
+  it('全体のスイッチがオフなら、管理者の画面で本物にしてあっても fake', () => {
+    expect(liveModeFor({}, grants)(ORG_A)).toBe('fake')
+    expect(liveModeFor({ LLM_MODE: 'fake' }, grants)(ORG_A)).toBe('fake')
+  })
+
+  it('管理者の画面か環境変数のどちらかにあれば live（環境変数は予備として残す）', () => {
+    const modeFor = liveModeFor({ LLM_MODE: 'live', LIVE_ORGANIZATION_IDS: ORG_B }, grants)
+    expect(modeFor(ORG_A)).toBe('live')
+    expect(modeFor(ORG_B)).toBe('live')
+  })
+
+  it('createLlmPolicy にも許可を渡せる', () => {
+    const policy = createLlmPolicy({ LLM_MODE: 'live' }, grants)
+    expect(policy.modeFor(ORG_A)).toBe('live')
+    expect(policy.llmFor(ORG_B).mode).toBe('fake')
+  })
+})
+
 describe('createLlmPolicyWith', () => {
   it('組織に合った AI を返し、live / fake それぞれ 1 回だけ作る', () => {
     const built: string[] = []

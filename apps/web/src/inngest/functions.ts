@@ -9,7 +9,7 @@ import {
 } from '@llmo/runner'
 import { NonRetriableError } from 'inngest'
 import { db } from '@/lib/db'
-import { getLlmPolicy } from '@/lib/llm'
+import { loadLlmPolicy } from '@/lib/live-policies'
 import { inngest } from './client'
 import { createRunRequestedEvent, runRequested } from './events'
 import { recoverStaleSerpFunction, serpDailyFunction } from './serp'
@@ -50,12 +50,12 @@ export const executeRunFunction = inngest.createFunction(
     const { runId } = event.data
     // この時刻より前に失敗していた回答だけを聞き直す（関数のやり直しでも同じ値を使うよう、ステップで覚えておく）
     const retryFailedBefore = new Date(await step.run('start', () => dbNow(db)))
-    const deps = { db, llmFor: getLlmPolicy().llmFor }
-
     for (let slice = 1; ; slice += 1) {
       const result = await step.run(`slice-${slice}`, async () => {
         try {
-          return await executeRunSlice(deps, runId, {
+          // 本物を使う許可は、ステップ（slice）の最初に DB から 1 回読む。管理者が許可を外したら、次の slice から本物を呼ばない
+          const { llmFor } = await loadLlmPolicy()
+          return await executeRunSlice({ db, llmFor }, runId, {
             budgetMs: SLICE_BUDGET_MS,
             retryFailedBefore,
           })

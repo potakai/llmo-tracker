@@ -43,3 +43,11 @@ export const PENDING_STATUS_CODES: ReadonlySet<number> = new Set([
   STATUS.TASK_HANDED,
   STATUS.TASK_IN_QUEUE,
 ])
+
+/**
+ * 1 件のタスク（1 キーワードの検索）の費用の目安（USD）。費用の上限の見込みに使う。
+ * Standard queue の 1 SERP（$0.0006）＋ あとから読み込まれる AI による概要（$0.0006）。
+ * 実際の額は API が返す cost（serp_result.cost_usd）を使い、これは頼む前の見込みにだけ使う
+ * （https://dataforseo.com/pricing/google-serp/google-organic-serp-api）
+ */
+export const ESTIMATED_TASK_COST_USD = 0.0012

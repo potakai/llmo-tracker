@@ -16,6 +16,8 @@ export const RUN_STATUS_LABEL = {
 /** run を取り消した理由（run.cancelReason） */
 export const RUN_CANCEL_REASON_LABEL = {
   schedule_disabled: '自動計測がオフになっていたため、計測せずに取り消しました',
+  // packages/runner の BUDGET_EXCEEDED_MESSAGE と同じ文言
+  budget_exceeded: '月の費用の上限に達したため、今日の計測をしませんでした',
 } as const
 
 export const percent = (value: number | null | undefined, digits = 0) =>

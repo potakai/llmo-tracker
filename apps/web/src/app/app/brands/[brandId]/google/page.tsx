@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { PROVIDER_LABEL, percent } from '@/components/labels'
-import { getSerpPolicy } from '@/lib/serp'
+import { loadSerpPolicy } from '@/lib/live-policies'
 import { competitorRankState, type RankState } from '@/lib/serp-rank'
 import { loadBrandForPage } from '@/server/brand-page'
 import { getSerpComparison, type SerpComparisonRow, type SerpRow } from '@/server/queries/serp'
@@ -13,7 +13,7 @@ type Competitor = { id: string; name: string; domain: string | null }
  */
 export default async function GooglePage({ params }: { params: Promise<{ brandId: string }> }) {
   const { organizationId, brand, isDemo, llmMode } = await loadBrandForPage((await params).brandId)
-  const serpMode = getSerpPolicy().modeFor(organizationId)
+  const serpMode = (await loadSerpPolicy(organizationId)).modeFor(organizationId)
   const { windowDays, rows } = await getSerpComparison(organizationId, brand.id, {
     serpMode,
     llmMode,

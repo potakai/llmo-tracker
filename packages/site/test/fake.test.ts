@@ -45,6 +45,13 @@ describe('本物のサイトを読むかのポリシー', () => {
     expect(policy.modeFor('org-2')).toBe('fake')
   })
 
+  it('管理者の画面でサイト診断を本物にした組織は live。SITE_MODE が live でなければフェイク', () => {
+    const grants = new Set(['org-1'])
+    expect(createSitePolicyWith({ SITE_MODE: 'live' }, build, grants).modeFor('org-1')).toBe('live')
+    expect(createSitePolicyWith({ SITE_MODE: 'live' }, build, grants).modeFor('org-2')).toBe('fake')
+    expect(createSitePolicyWith({}, build, grants).modeFor('org-1')).toBe('fake')
+  })
+
   it('SITE_MODE が live でなければ、許可の一覧にあってもフェイク（AI の LLM_MODE とは別）', () => {
     const env = { LLM_MODE: 'live', LIVE_ORGANIZATION_IDS: '*' }
     expect(createSitePolicyWith(env, build).modeFor('org-1')).toBe('fake')

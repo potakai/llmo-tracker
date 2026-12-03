@@ -26,6 +26,13 @@ describe('createSerpPolicy', () => {
     expect(() => policy.providerFor('live')).toThrow(/DATAFORSEO_LOGIN/)
   })
 
+  it('管理者の画面で DataForSEO を本物にした組織は live。SERP_MODE が live でなければ fake', () => {
+    const grants = new Set([ORG_A])
+    expect(createSerpPolicy({ SERP_MODE: 'live' }, grants).modeFor(ORG_A)).toBe('live')
+    expect(createSerpPolicy({ SERP_MODE: 'live' }, grants).modeFor(ORG_B)).toBe('fake')
+    expect(createSerpPolicy({ LLM_MODE: 'live' }, grants).modeFor(ORG_A)).toBe('fake')
+  })
+
   it('live / fake それぞれ 1 回だけ作る', () => {
     const built: string[] = []
     const policy = createSerpPolicyWith(

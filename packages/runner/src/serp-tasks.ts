@@ -7,8 +7,14 @@ import {
   serpResult,
 } from '@llmo/db'
 import type { Extractor } from '@llmo/llm'
-import { type FetchedTask, SerpApiError, type SerpPolicy } from '@llmo/serp'
+import {
+  ESTIMATED_TASK_COST_USD,
+  type FetchedTask,
+  SerpApiError,
+  type SerpPolicy,
+} from '@llmo/serp'
 import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, type SQL, sql } from 'drizzle-orm'
+import { BUDGET_EXCEEDED_MESSAGE, checkMonthlyBudget } from './budget'
 import { runUntilDeadline } from './deadline'
 import { listScheduledBrands } from './scheduled-brands'
 import { DEFAULT_SERP_STALE_AFTER_MINUTES, SERP_JOB_DEADLINE_MINUTES } from './serp-limits'
@@ -23,13 +29,23 @@ const LIVE_REVOKED_BEFORE_POST =
   '本物の DataForSEO を使う許可がなくなったため、検索を頼まずに終わらせました'
 const LIVE_REVOKED_BEFORE_FETCH =
   '本物の DataForSEO を使う許可がなくなったため、結果を取りに行かずに終わらせました'
+/**
+ * DataForSEO の呼び出しが失敗した行の error の頭。管理者の画面で、API のエラーの数を数えるのに使う
+ * （許可がない・上限に達した・期限切れなど、API を呼ばずに終わらせた行と分ける）
+ */
+export const SERP_API_ERROR_PREFIXES = [
+  '検索を頼めませんでした',
+  '検索の結果を取得できませんでした',
+] as const
+const [POST_FAILED_PREFIX, FETCH_FAILED_PREFIX] = SERP_API_ERROR_PREFIXES
 
 export type SerpDeps = {
   db: Db
   /**
    * 組織ごとに本物の DataForSEO とフェイクを使い分ける。
    * modeFor は、頼む・取りに行く直前に「その組織が今も本物を使ってよいか」を確かめるのに使う
-   * （行を作ったあとに SERP_MODE や LIVE_ORGANIZATION_IDS が変わっても、許可のない組織で本物を呼ばない）
+   * （行を作ったあとに SERP_MODE や管理者の画面の許可・LIVE_ORGANIZATION_IDS が変わっても、許可のない組織で本物を呼ばない）。
+   * ポリシーはステップの最初に読んだ DB の許可で作るので、許可を外すと次のステップから本物を呼ばない
    */
   serp: Pick<SerpPolicy, 'modeFor' | 'providerFor'>
   /** AI による概要から名前を抜き出す抽出器（組織ごと。AI の計測と同じもの） */
@@ -136,8 +152,17 @@ export async function postSerpTasks(
     .orderBy(asc(serpResult.createdAt))
 
   const counts = { posted: 0, failed: 0 }
+  // 頼む前に、組織ごとの月の費用の上限を確かめる。超える組織の本物の行は、頼まずに理由付きで終わらせる
+  const overBudget = await organizationsOverBudget(deps, date, rows)
+  for (const row of rows) {
+    if (row.mode !== 'live' || !overBudget.has(row.organizationId)) continue
+    await markSerpFailed(db, row.id, BUDGET_EXCEEDED_MESSAGE)
+    counts.failed += 1
+  }
+  const toPost = rows.filter((r) => r.mode !== 'live' || !overBudget.has(r.organizationId))
+
   const processed = await runUntilDeadline(
-    rows,
+    toPost,
     { concurrency: deps.concurrency ?? DEFAULT_SERP_CONCURRENCY, deadline },
     async (row) => {
       // 送信権を取る。まだ pending で、だれも頼み始めていない行だけ（回収が先に failed にした行は取らない）
@@ -177,12 +202,40 @@ export async function postSerpTasks(
         if (saved?.status === 'pending') counts.posted += 1
         else counts.failed += 1
       } catch (error) {
-        await markSerpFailed(db, row.id, `検索を頼めませんでした：${errorMessage(error)}`)
+        await markSerpFailed(db, row.id, `${POST_FAILED_PREFIX}：${errorMessage(error)}`)
         counts.failed += 1
       }
     },
   )
-  return { ...counts, remaining: rows.length - processed }
+  return { ...counts, remaining: toPost.length - processed }
+}
+
+/**
+ * 本物で頼むと、月の費用の上限を超える組織。見込みは、その組織の本物の行の数 × 1 件の費用の目安。
+ * 1 回の呼び出し（ジョブの 1 ステップ）の最初に、組織ごとに 1 回だけ確かめる
+ */
+async function organizationsOverBudget(
+  deps: SerpDeps,
+  date: string,
+  rows: readonly { mode: SerpMode; organizationId: string }[],
+): Promise<Set<string>> {
+  // 検索する日（日本時間）の月の費用で確かめる
+  const at = new Date(`${date}T12:00:00+09:00`)
+  const liveCounts = new Map<string, number>()
+  for (const row of rows) {
+    if (row.mode !== 'live' || !isModeAllowed(deps, row)) continue
+    liveCounts.set(row.organizationId, (liveCounts.get(row.organizationId) ?? 0) + 1)
+  }
+  const over = new Set<string>()
+  for (const [organizationId, count] of liveCounts) {
+    const budget = await checkMonthlyBudget(deps.db, {
+      organizationId,
+      projectedUsd: count * ESTIMATED_TASK_COST_USD,
+      at,
+    })
+    if (!budget.allowed) over.add(organizationId)
+  }
+  return over
 }
 
 export type CollectOptions = SerpSliceOptions & {
@@ -342,7 +395,7 @@ async function collectOne(
   } catch (error) {
     // タスク自体のエラーは取り直しても同じなので、失敗として記録する
     if (error instanceof SerpApiError && error.scope === 'task') {
-      await markSerpFailed(deps.db, row.id, `検索の結果を取得できませんでした：${error.message}`)
+      await markSerpFailed(deps.db, row.id, `${FETCH_FAILED_PREFIX}：${errorMessage(error)}`)
       return 'failed'
     }
     // 障害（HTTP のエラー・応答の形の違い・通信のエラーなど）は、最後のエラーを残して次の回に取り直す
@@ -481,6 +534,13 @@ async function markSerpFailed(db: Db, id: string, message: string) {
     .where(and(eq(serpResult.id, id), eq(serpResult.status, 'pending')))
 }
 
+/**
+ * 保存するエラーの文言。DataForSEO のステータスコードがあれば付ける
+ * （管理者の画面で、残高切れ・認証の失敗など、待っても直らないエラーを見分けるため）
+ */
 function errorMessage(error: unknown): string {
+  if (error instanceof SerpApiError && error.statusCode !== null) {
+    return `${error.message}（コード ${error.statusCode}）`
+  }
   return error instanceof Error ? error.message : String(error)
 }

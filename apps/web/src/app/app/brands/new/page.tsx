@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { BrandForm } from '@/components/brand-form'
-import { getLlmPolicy } from '@/lib/llm'
+import { loadLlmPolicy } from '@/lib/live-policies'
 import { perAnswerCosts } from '@/server/cost-estimate'
 import { isDemoOrganization } from '@/server/demo'
 import { requireViewerWithOrg } from '@/server/viewer'
@@ -9,7 +9,7 @@ import { requireViewerWithOrg } from '@/server/viewer'
 export default async function NewBrandPage() {
   const { organizationId } = await requireViewerWithOrg()
   const isDemo = await isDemoOrganization(organizationId)
-  const isLive = getLlmPolicy().modeFor(organizationId) === 'live'
+  const isLive = (await loadLlmPolicy(organizationId)).modeFor(organizationId) === 'live'
 
   return (
     <div className="flex max-w-2xl flex-col gap-6">

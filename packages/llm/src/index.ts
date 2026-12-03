@@ -2,7 +2,7 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createLlmExtractor } from './extract/llm'
 import { createRuleBasedExtractor } from './extract/rule-based'
 import type { Extractor } from './extract/types'
-import { createLlmPolicyWith, type LlmPolicy } from './policy'
+import { createLlmPolicyWith, type LiveGrants, type LlmPolicy } from './policy'
 import { createFakeProvider } from './providers/fake'
 import { createGeminiProvider } from './providers/gemini'
 import { createOpenAIProvider } from './providers/openai'
@@ -27,6 +27,7 @@ export {
 export {
   createLlmPolicyWith,
   isLiveOrganizationAllowed,
+  type LiveGrants,
   type LlmMode,
   type LlmPolicy,
   liveModeBySwitch,
@@ -39,6 +40,7 @@ export {
   pricingModelName,
   typicalAnswerCostUsd,
 } from './pricing'
+export { describeProviderError } from './provider-error'
 export {
   createFakeProvider,
   DEMO_MODEL_PREFIX,
@@ -91,14 +93,22 @@ export function createExtractorFromEnv(env: Record<string, string | undefined>):
 
 /**
  * 組織ごとに本物の AI とフェイクを使い分ける（runner / jobs / web から使う）。
- * LLM_MODE=live でも、LIVE_ORGANIZATION_IDS にない組織はフェイクで計測する。
+ * LLM_MODE=live でも、管理者の画面で本物にしていない（grants にない）、かつ LIVE_ORGANIZATION_IDS にもない組織は
+ * フェイクで計測する。grants はその時点の DB の許可（呼ぶ側がステップ・リクエストの最初に読んで渡す）
  */
-export function createLlmPolicy(env: Record<string, string | undefined>): LlmPolicy<Providers> {
-  return createLlmPolicyWith(env, (mode) => {
-    const modeEnv = { ...env, LLM_MODE: mode }
-    return {
-      providers: createProvidersFromEnv(modeEnv),
-      extractor: createExtractorFromEnv(modeEnv),
-    }
-  })
+export function createLlmPolicy(
+  env: Record<string, string | undefined>,
+  grants?: LiveGrants,
+): LlmPolicy<Providers> {
+  return createLlmPolicyWith(
+    env,
+    (mode) => {
+      const modeEnv = { ...env, LLM_MODE: mode }
+      return {
+        providers: createProvidersFromEnv(modeEnv),
+        extractor: createExtractorFromEnv(modeEnv),
+      }
+    },
+    grants,
+  )
 }

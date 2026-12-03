@@ -10,15 +10,19 @@ import {
 import {
   type AskResult,
   DEMO_MODEL_PREFIX,
+  describeProviderError,
   type Extractor,
   estimateCostUsd,
   FAKE_MODEL_PREFIX,
   hasFreeSearchTier,
+  type LlmMode,
   type ProviderId,
   type Providers,
+  typicalAnswerCostUsd,
 } from '@llmo/llm'
 import { and, eq, gte, inArray, isNull, notLike, or, sql } from 'drizzle-orm'
 import { analyzeRun } from './analyze'
+import { checkMonthlyBudget } from './budget'
 import { cancelScheduledRunsOfDisabledBrands } from './cancel-run'
 import { DEFAULT_TIMEOUT_MS, runUntilDeadline } from './deadline'
 import { hostOf, isSameSite } from './site'
@@ -36,6 +40,11 @@ export type RunLlm = {
   providers: Providers
   /** 回答から言及を取り出す（LLM またはルールベース） */
   extractor: Extractor
+  /**
+   * 本物の AI か。live なら、run を始める前に組織の月の費用の上限を確かめる（fake は費用がかからないので確かめない）。
+   * 省略すると fake として扱う（テストでプロバイダーを直接渡すとき）
+   */
+  mode?: LlmMode
 }
 
 export type ExecuteRunDeps = {
@@ -140,8 +149,21 @@ export async function executeRunSlice(
   if (FINISHED.has(target.status)) {
     return { done: true, summary: await summarizeFinished(db, runId, target.status) }
   }
-  const { providers, extractor } =
+  const { providers, extractor, mode } =
     'llmFor' in deps ? deps.llmFor(target.brand.organizationId) : deps
+
+  // 始める前（queued のとき）だけ、月の費用の上限を確かめる。始めた run は、途中で上限を超えても最後までやる
+  // （始める前にその run の見込みを足して確かめているので、超えるのは見込みとの差の分だけ）
+  if (target.status === 'queued' && mode === 'live') {
+    const projectedUsd = projectedRunCostUsd(target.brand, providers)
+    const budget = await checkMonthlyBudget(db, {
+      organizationId: target.brand.organizationId,
+      projectedUsd,
+    })
+    if (!budget.allowed && (await cancelForBudget(db, runId))) {
+      return { done: true, summary: await summarizeFinished(db, runId, 'cancelled') }
+    }
+  }
 
   if (!(await startRun(db, runId))) {
     // 開始できなかった。自動計測がオフのブランドの queued の自動 run なら、実行せずに取り消す。
@@ -333,7 +355,8 @@ async function countSearchesThisMonth(
 }
 
 async function saveFailure(db: Db, runId: string, task: Task, model: string, error: unknown) {
-  const message = error instanceof Error ? error.message : String(error)
+  // HTTP のステータスと API のエラーコードを残す（管理者の画面で、残高切れ・認証の失敗を見分けるため）
+  const message = describeProviderError(error)
   const values = {
     runId,
     promptId: task.promptId,
@@ -418,6 +441,38 @@ export async function startRun(db: Db, runId: string): Promise<boolean> {
     )
     .returning({ id: runTable.id })
   return started !== undefined
+}
+
+/**
+ * run 1 回分の、本物の AI の費用の見込み（USD）。質問 × AI × 聞く回数 × 1 回答あたりの目安。
+ * 目安は検索の無料枠を使い切ったあとの額（少なく見積もらない）。料金表にないモデルは 0 として足す
+ * （見込みが出せないことで計測を止めない。実際の費用は回答ごとに保存され、次の run の判定に入る）
+ */
+export function projectedRunCostUsd(
+  brand: BrandForTasks,
+  providers: Providers,
+  at: Date = new Date(),
+): number {
+  const perPromptSample = brand.providers.reduce((sum, provider) => {
+    const perAnswer = typicalAnswerCostUsd({
+      provider,
+      model: providers[provider].model,
+      at,
+      beyondFreeSearches: true,
+    })
+    return sum + (perAnswer ?? 0)
+  }, 0)
+  return brand.prompts.length * brand.samplesPerPrompt * perPromptSample
+}
+
+/** 月の費用の上限を超える見込みなので、queued の run を始めずに取り消す。取り消せたら true */
+async function cancelForBudget(db: Db, runId: string): Promise<boolean> {
+  const cancelled = await db
+    .update(runTable)
+    .set({ status: 'cancelled', cancelReason: 'budget_exceeded', finishedAt: new Date() })
+    .where(and(eq(runTable.id, runId), eq(runTable.status, 'queued')))
+    .returning({ id: runTable.id })
+  return cancelled.length > 0
 }
 
 /** 終わっている run の集計。取り消した run は、回答の数から決めずに cancelled のまま返す */

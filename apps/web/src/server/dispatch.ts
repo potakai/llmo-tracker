@@ -4,8 +4,7 @@ import { after } from 'next/server'
 import { inngest } from '@/inngest/client'
 import { createRunRequestedEvent, createSiteAuditRequestedEvent } from '@/inngest/events'
 import { db } from '@/lib/db'
-import { getLlmPolicy } from '@/lib/llm'
-import { siteAuditDeps } from '@/lib/site'
+import { loadLlmPolicy, loadSiteAuditDeps } from '@/lib/live-policies'
 
 type Dispatcher = (id: string) => Promise<void> | void
 
@@ -21,7 +20,9 @@ export type EventSender = {
 export function dispatchInProcess(runId: string): void {
   after(async () => {
     try {
-      const summary = await executeRun({ db, llmFor: getLlmPolicy().llmFor }, runId)
+      // 開発用なので、本物を使う許可は始めるときに 1 回だけ読む（本番の Inngest はステップごとに読む）
+      const { llmFor } = await loadLlmPolicy()
+      const summary = await executeRun({ db, llmFor }, runId)
       console.info('[run]', summary)
     } catch (error) {
       console.error('[run] 失敗', runId, error)
@@ -69,7 +70,7 @@ export function selectSiteAuditDispatcher(
 export function dispatchSiteAuditInProcess(auditId: string): void {
   after(async () => {
     try {
-      await executeSiteAudit(siteAuditDeps(), auditId)
+      await executeSiteAudit(await loadSiteAuditDeps(), auditId)
       console.info('[site-audit] 終わりました', auditId)
     } catch (error) {
       console.error('[site-audit] 失敗', auditId, error)

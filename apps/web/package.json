@@ -11,6 +11,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "db:seed": "tsx --env-file-if-exists=../../.env scripts/seed-demo.ts",
+    "e2e:seed-admin": "tsx --env-file-if-exists=../../.env scripts/seed-e2e-admin.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {
