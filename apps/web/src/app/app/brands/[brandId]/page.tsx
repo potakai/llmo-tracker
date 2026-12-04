@@ -17,6 +17,10 @@ import { TrendChart } from '@/components/trend-chart'
 import { filterHref, parseFilter } from '@/lib/filters'
 import { toTrendRows } from '@/lib/trend'
 import { loadBrandForPage } from '@/server/brand-page'
+import {
+  type FailedMeasurementDay,
+  listFailedMeasurementDays,
+} from '@/server/queries/measurement-notices'
 import { type BrandMetrics, getBrandMetrics } from '@/server/queries/metrics'
 import { listRuns } from '@/server/queries/runs'
 
@@ -29,7 +33,7 @@ export default async function BrandDashboard({
 }) {
   const { organizationId, brand, isDemo, llmMode } = await loadBrandForPage((await params).brandId)
   const filter = parseFilter(await searchParams)
-  const [metrics, runs] = await Promise.all([
+  const [metrics, runs, failedDays] = await Promise.all([
     getBrandMetrics(organizationId, brand.id, llmMode, {
       days: filter.days,
       provider: filter.ai,
@@ -37,6 +41,7 @@ export default async function BrandDashboard({
       promptId: filter.q,
     }),
     listRuns(organizationId, brand.id, 10),
+    listFailedMeasurementDays(organizationId, brand.id, filter.days),
   ])
 
   const path = `/app/brands/${brand.id}`
@@ -127,6 +132,8 @@ export default async function BrandDashboard({
             </div>
           </div>
         )}
+
+        <FailedDaysNotice days={failedDays} />
 
         <FilterBar
           path={path}
@@ -288,6 +295,26 @@ function KindComparison(props: {
     </p>
   )
 }
+
+/**
+ * 計測の回答が全部失敗した日（API の残高切れなど）。数字の抜けを、計測していない・言及がなかったと誤解されないように出す
+ */
+function FailedDaysNotice({ days }: { days: FailedMeasurementDay[] }) {
+  if (days.length === 0) return null
+  return (
+    <ul role="status" className="panel flex flex-col gap-1 border-danger px-4 py-3 text-sm">
+      {days.map((d) => (
+        <li key={`${d.date}-${d.provider}`}>
+          <span className="num">{formatDay(d.date)}</span> の {PROVIDER_LABEL[d.provider]}{' '}
+          の計測は、API のエラーで取れませんでした
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** YYYY-MM-DD を「11月28日」にする */
+const formatDay = (date: string) => `${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日`
 
 function TrendLegend({ showProviders }: { showProviders: boolean }) {
   return (

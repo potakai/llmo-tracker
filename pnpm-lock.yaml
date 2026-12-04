@@ -192,6 +192,9 @@ importers:
       '@types/node':
         specifier: 26.6.6
         version: 26.6.6
+      ai:
+        specifier: 7.0.156
+        version: 7.0.156(zod@4.6.7)
       dotenv:
         specifier: 18.0.9
         version: 18.0.9

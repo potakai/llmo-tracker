@@ -1,7 +1,9 @@
+import Link from 'next/link'
 import type { ReactNode } from 'react'
 import { BrandSwitcher } from '@/components/brand-switcher'
 import { SignOutButton } from '@/components/sign-out-button'
 import { Wordmark } from '@/components/wordmark'
+import { isAdminUser } from '@/server/admin/access'
 import { isDemoOrganization } from '@/server/demo'
 import { listBrandsInOrganization } from '@/server/queries/brands'
 import { requireViewerWithOrg } from '@/server/viewer'
@@ -21,6 +23,11 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
             {brands.length > 0 && <BrandSwitcher brands={brands} canAddBrand={!isDemo} />}
           </div>
           <div className="flex items-center gap-4">
+            {isAdminUser(viewer.user.id) && (
+              <Link href="/admin" className="text-sm underline underline-offset-4">
+                管理者の画面
+              </Link>
+            )}
             <span className="hidden text-sm text-ink-soft sm:inline">{viewer.user.email}</span>
             <SignOutButton />
           </div>

@@ -1,5 +1,6 @@
 import { generateText, type LanguageModel, Output } from 'ai'
 import { z } from 'zod'
+import { providerErrorDetails } from '../provider-error'
 import {
   extractByRules,
   normalize,
@@ -156,9 +157,10 @@ export function buildLlmExtractionResult(
 /** LLM で抽出する。失敗したらルールベースの結果を返す（どちらで抽出したかは extractorModel に残る） */
 export function createLlmExtractor(options: { model: LanguageModel; modelId: string }): Extractor {
   return {
+    model: options.modelId,
     async extract(input): Promise<ExtractionResult> {
       try {
-        const { output } = await generateText({
+        const { output, usage } = await generateText({
           model: options.model,
           system: SYSTEM,
           prompt: buildExtractionPrompt(input),
@@ -166,7 +168,14 @@ export function createLlmExtractor(options: { model: LanguageModel; modelId: str
           maxRetries: 2,
           abortSignal: input.abortSignal,
         })
-        return buildLlmExtractionResult(input, llmExtractionSchema.parse(output), options.modelId)
+        return {
+          ...buildLlmExtractionResult(input, llmExtractionSchema.parse(output), options.modelId),
+          llmCall: {
+            inputTokens: usage.inputTokens ?? null,
+            outputTokens: usage.outputTokens ?? null,
+            failure: null,
+          },
+        }
       } catch (error) {
         const mentions = extractByRules(input)
         return {
@@ -176,6 +185,7 @@ export function createLlmExtractor(options: { model: LanguageModel; modelId: str
           extractorModel: 'rule-based',
           schemaVersion: EXTRACTION_SCHEMA_VERSION,
           raw: { fallbackFrom: options.modelId, error: String(error).slice(0, 500) },
+          llmCall: { inputTokens: null, outputTokens: null, failure: providerErrorDetails(error) },
         }
       }
     },

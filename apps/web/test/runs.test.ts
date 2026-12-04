@@ -1,4 +1,14 @@
+import { brand, organizationSetting } from '@llmo/db'
+import {
+  createFakeProvider,
+  createRuleBasedExtractor,
+  DEFAULT_EXTRACTOR_MODEL,
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_OPENAI_MODEL,
+} from '@llmo/llm'
+import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
+import { db } from '@/lib/db'
 import { createApp } from '@/server/app'
 import { TestClient } from './helpers'
 
@@ -111,5 +121,97 @@ describe('ジョブに渡せなかったとき', () => {
     fail = false
     const retry = await client.post(`/api/brands/${brandId}/runs`, {})
     expect(retry.status).toBe(202)
+  })
+})
+
+describe('今すぐ計測と、月の費用の上限', () => {
+  /** 本物の AI で計測する組織として動くアプリ（料金表にあるモデル名を名乗るフェイク） */
+  async function setupLiveBrand(
+    budgetUsd: number | null,
+    openaiModel = DEFAULT_OPENAI_MODEL,
+    extractorModel?: string,
+  ) {
+    const dispatched: string[] = []
+    const live = createApp({
+      dispatchRun: (runId) => {
+        dispatched.push(runId)
+      },
+      llmModeFor: () => 'live',
+      runLlmFor: () => ({
+        mode: 'live',
+        providers: {
+          openai: { ...createFakeProvider('openai'), model: openaiModel },
+          gemini: { ...createFakeProvider('gemini'), model: DEFAULT_GEMINI_MODEL },
+        },
+        // 本物の抽出器のふり（費用の見積もりにはモデル名だけを使う）
+        extractor: { ...createRuleBasedExtractor(), model: extractorModel },
+      }),
+    })
+    const client = new TestClient(live)
+    await client.signUp(`budget-${crypto.randomUUID().slice(0, 8)}`)
+    await client.createOrganization('Budget Inc')
+    const { json } = await client.post('/api/brands', {
+      name: '◯◯会計',
+      prompts: ['質問'],
+      samplesPerPrompt: 1,
+    })
+    const brandId = json.brand.id as string
+    const [found] = await db.select().from(brand).where(eq(brand.id, brandId))
+    if (budgetUsd !== null) {
+      await db
+        .insert(organizationSetting)
+        .values({ organizationId: found!.organizationId, monthlyBudgetUsd: budgetUsd })
+    }
+    return { client, brandId, dispatched }
+  }
+
+  it('上限を超える見込みなら、押した時点で断り、run を作らない', async () => {
+    const { client, brandId, dispatched } = await setupLiveBrand(0)
+
+    const res = await client.post(`/api/brands/${brandId}/runs`, {})
+
+    expect(res.status).toBe(409)
+    expect(res.json.error).toMatchObject({
+      code: 'BUDGET_EXCEEDED',
+      message: '今月の費用の上限に達しています',
+    })
+    expect(dispatched).toEqual([])
+    const list = await client.get(`/api/brands/${brandId}/runs`)
+    expect(list.json.runs).toEqual([])
+  })
+
+  it('上限に収まる見込みなら、受け付ける', async () => {
+    const { client, brandId, dispatched } = await setupLiveBrand(100)
+    const res = await client.post(`/api/brands/${brandId}/runs`, {})
+    expect(res.status).toBe(202)
+    expect(dispatched).toHaveLength(1)
+  })
+
+  it('上限を決めている組織で、料金表にないモデルなら、押した時点で断る', async () => {
+    const { client, brandId, dispatched } = await setupLiveBrand(100, 'gpt-unknown')
+    const res = await client.post(`/api/brands/${brandId}/runs`, {})
+    expect(res.status).toBe(409)
+    expect(res.json.error.code).toBe('COST_UNKNOWN')
+    expect(dispatched).toEqual([])
+  })
+
+  it('見込みには、回答の分析（名前の抜き出し）の費用も入れる', async () => {
+    // 1 質問 × 2 AI × 1 回：回答だけなら約 $0.062、分析（約 $0.0045 × 2）を足すと約 $0.071
+    const answersOnly = await setupLiveBrand(0.07)
+    expect(
+      (await answersOnly.client.post(`/api/brands/${answersOnly.brandId}/runs`, {})).status,
+    ).toBe(202)
+
+    const withAnalysis = await setupLiveBrand(0.07, DEFAULT_OPENAI_MODEL, DEFAULT_EXTRACTOR_MODEL)
+    const res = await withAnalysis.client.post(`/api/brands/${withAnalysis.brandId}/runs`, {})
+    expect(res.status).toBe(409)
+    expect(res.json.error.code).toBe('BUDGET_EXCEEDED')
+  })
+
+  it('上限を決めている組織で、抽出器のモデルが料金表にないなら、押した時点で断る', async () => {
+    const { client, brandId } = await setupLiveBrand(100, DEFAULT_OPENAI_MODEL, 'unknown-extractor')
+    const res = await client.post(`/api/brands/${brandId}/runs`, {})
+    expect(res.status).toBe(409)
+    expect(res.json.error.code).toBe('COST_UNKNOWN')
   })
 })

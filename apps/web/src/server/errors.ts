@@ -67,6 +67,19 @@ export const errors = {
       'SITE_AUDIT_ACTIVE',
       'サイト診断はすでに動いています。終わるまで待ってください',
     ),
+  demoCannotBeLive: () =>
+    new AppError(
+      400,
+      'DEMO_CANNOT_BE_LIVE',
+      'デモ組織は本物の AI・DataForSEO にできません。設定も変えられません',
+    ),
+  budgetExceeded: () => new AppError(409, 'BUDGET_EXCEEDED', '今月の費用の上限に達しています'),
+  costUnknown: () =>
+    new AppError(
+      409,
+      'COST_UNKNOWN',
+      '料金表にないモデルのため、今月の費用の上限を確かめられません。運営者に問い合わせてください',
+    ),
   duplicate: (what: string) => new AppError(409, 'DUPLICATE', `同じ${what}がすでにあります`),
 }
 

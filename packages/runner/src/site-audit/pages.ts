@@ -6,6 +6,7 @@ import { defaultSleep, type SiteAuditDeps, SiteAuditNotFoundError, stopReasonOf 
 import { FAKE_PAGE_CONCURRENCY, LIVE_PAGE_CONCURRENCY, LIVE_REQUEST_INTERVAL_MS } from './limits'
 import type { SiteFacts } from './plan'
 import { auditPage, checkRows, type PageOutcome, pageRowValues } from './read-page'
+import { recordingSiteFetcher } from './recording-fetcher'
 
 export type PagesSliceOptions = {
   /** この時間を過ぎたら、新しくページを読み始めない（読み途中のページは待つ） */
@@ -34,7 +35,12 @@ export async function auditPagesSlice(
   // すべてのリクエストの前に robots.txt を当てる。一覧を作ったときに読んだ robots.txt は読み直さない
   const facts = audit.siteFacts as SiteFacts | null
   const fetcher = createRobotsGuardedFetcher(
-    deps.fetcherFor(audit.mode, { registeredDomain: audit.domain, brandName: audit.brandName }),
+    // 本物のサイトを読むたびに記録する（robots.txt で止めたものは送らないので記録しない）
+    recordingSiteFetcher(
+      db,
+      audit.organizationId,
+      deps.fetcherFor(audit.mode, { registeredDomain: audit.domain, brandName: audit.brandName }),
+    ),
     { known: facts ? [[siteOrigin(audit.domain), facts.robots]] : [] },
   )
   const isLive = fetcher.mode === 'live'

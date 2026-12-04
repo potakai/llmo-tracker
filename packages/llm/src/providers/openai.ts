@@ -12,8 +12,10 @@ export function createOpenAIProvider(options: {
   apiKey: string
   model?: string
   maxRetries?: number
+  /** 実際のリクエストに使う fetch（呼び出しの記録・テスト用）。省略すると globalThis.fetch */
+  fetch?: typeof fetch
 }): AnswerProvider {
-  const openai = createOpenAI({ apiKey: options.apiKey })
+  const openai = createOpenAI({ apiKey: options.apiKey, fetch: options.fetch })
   const model = options.model ?? DEFAULT_OPENAI_MODEL
 
   return {

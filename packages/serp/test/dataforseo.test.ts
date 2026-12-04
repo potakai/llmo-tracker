@@ -276,7 +276,7 @@ describe('createDataForSeoProvider のエラー（障害か、タスク自体の
     const fetch = () => provider.fetchTask({ taskId: 'task-1', keyword: 'a' })
 
     const http = await caught(fetch())
-    expect(http).toMatchObject({ scope: 'request', statusCode: null })
+    expect(http).toMatchObject({ scope: 'request', statusCode: null, httpStatus: 502 })
     expect(http.message).toMatch(/HTTP 502/)
 
     const shape = await caught(fetch())

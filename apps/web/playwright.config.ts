@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test'
+import { E2E_ADMIN } from './e2e/paths'
 
 /**
  * ブラウザで画面を通しで確かめる E2E テスト。
@@ -6,6 +7,9 @@ import { defineConfig, devices } from '@playwright/test'
  * CI では、ビルド済みのアプリを `next start` で立ち上げて動かす（本番と同じ動きを確かめる）。
  *   pnpm --filter web test:e2e
  * 初回だけブラウザのインストールが必要： pnpm --filter web exec playwright install chromium
+ *
+ * 管理者の画面のテストは、E2E 用の管理者（e2e/paths.ts の E2E_ADMIN）を ADMIN_USER_IDS に入れて立ち上げたサーバーで動く。
+ * 手元で起動済みの pnpm dev を使うときは、その ADMIN_USER_IDS にも E2E_ADMIN.id を入れておくこと
  */
 const isCI = Boolean(process.env.CI)
 
@@ -32,5 +36,6 @@ export default defineConfig({
     url: 'http://localhost:3000',
     reuseExistingServer: !isCI,
     timeout: 120_000,
+    env: { ADMIN_USER_IDS: E2E_ADMIN.id },
   },
 })

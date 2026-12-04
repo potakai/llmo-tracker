@@ -10,7 +10,7 @@ import {
   SITE_AUDIT_STATUS_LABEL,
   SITE_CHECK_LABEL,
 } from '@/components/site-audit-labels'
-import { getSitePolicy } from '@/lib/site'
+import { loadSitePolicy } from '@/lib/live-policies'
 import type { ComparableCheck } from '@/lib/site-audit-diff'
 import { loadBrandForPage } from '@/server/brand-page'
 import {
@@ -26,7 +26,7 @@ import {
 export default async function SiteAuditPage({ params }: { params: Promise<{ brandId: string }> }) {
   const { organizationId, brand, isDemo } = await loadBrandForPage((await params).brandId)
   const overview = await getSiteAuditOverview(organizationId, brand.id)
-  const siteMode = getSitePolicy().modeFor(organizationId)
+  const siteMode = (await loadSitePolicy(organizationId)).modeFor(organizationId)
   const settingsHref = `/app/brands/${brand.id}/settings`
 
   return (

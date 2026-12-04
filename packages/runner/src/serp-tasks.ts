@@ -6,10 +6,24 @@ import {
   type SerpMode,
   serpResult,
 } from '@llmo/db'
-import type { Extractor } from '@llmo/llm'
-import { type FetchedTask, SerpApiError, type SerpPolicy } from '@llmo/serp'
+import {
+  createRuleBasedExtractor,
+  type ExtractionResult,
+  type Extractor,
+  extractionCostUsd,
+  typicalExtractionCostUsd,
+} from '@llmo/llm'
+import {
+  ESTIMATED_TASK_COST_USD,
+  type FetchedTask,
+  type ParsedSerp,
+  SerpApiError,
+  type SerpPolicy,
+} from '@llmo/serp'
 import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, type SQL, sql } from 'drizzle-orm'
+import { BUDGET_EXCEEDED_MESSAGE, checkMonthlyBudget } from './budget'
 import { runUntilDeadline } from './deadline'
+import { recordExternalApiCall } from './external-api-calls'
 import { listScheduledBrands } from './scheduled-brands'
 import { DEFAULT_SERP_STALE_AFTER_MINUTES, SERP_JOB_DEADLINE_MINUTES } from './serp-limits'
 import { extractAiOverview, type SerpBrand, saveSerpSuccess } from './serp-save'
@@ -23,16 +37,32 @@ const LIVE_REVOKED_BEFORE_POST =
   '本物の DataForSEO を使う許可がなくなったため、検索を頼まずに終わらせました'
 const LIVE_REVOKED_BEFORE_FETCH =
   '本物の DataForSEO を使う許可がなくなったため、結果を取りに行かずに終わらせました'
+/**
+ * DataForSEO の呼び出しが失敗した行の error の頭。管理者の画面で、API のエラーの数を数えるのに使う
+ * （許可がない・上限に達した・期限切れなど、API を呼ばずに終わらせた行と分ける）
+ */
+export const SERP_API_ERROR_PREFIXES = [
+  '検索を頼めませんでした',
+  '検索の結果を取得できませんでした',
+] as const
+const [POST_FAILED_PREFIX, FETCH_FAILED_PREFIX] = SERP_API_ERROR_PREFIXES
+/** 頼むのには成功したが、task ID などの保存に失敗した（API のエラーではない） */
+const POST_SAVE_FAILED_MESSAGE =
+  '検索は頼めましたが、結果を取りに行くための情報を保存できませんでした'
 
 export type SerpDeps = {
   db: Db
   /**
    * 組織ごとに本物の DataForSEO とフェイクを使い分ける。
    * modeFor は、頼む・取りに行く直前に「その組織が今も本物を使ってよいか」を確かめるのに使う
-   * （行を作ったあとに SERP_MODE や LIVE_ORGANIZATION_IDS が変わっても、許可のない組織で本物を呼ばない）
+   * （行を作ったあとに SERP_MODE や管理者の画面の許可・LIVE_ORGANIZATION_IDS が変わっても、許可のない組織で本物を呼ばない）。
+   * ポリシーはステップの最初に読んだ DB の許可で作るので、許可を外すと次のステップから本物を呼ばない
    */
   serp: Pick<SerpPolicy, 'modeFor' | 'providerFor'>
-  /** AI による概要から名前を抜き出す抽出器（組織ごと。AI の計測と同じもの） */
+  /**
+   * AI による概要から名前を抜き出す抽出器（組織ごと。AI の計測と同じもの）。
+   * 本物の AI の抽出器（model がある）は、呼ぶ前に組織の月の費用の上限を確かめ、超える見込みならルールベースで抜き出す
+   */
   extractorFor: (organizationId: string) => Extractor
   concurrency?: number
   timeoutMs?: number
@@ -136,8 +166,17 @@ export async function postSerpTasks(
     .orderBy(asc(serpResult.createdAt))
 
   const counts = { posted: 0, failed: 0 }
+  // 頼む前に、組織ごとの月の費用の上限を確かめる。超える組織の本物の行は、頼まずに理由付きで終わらせる
+  const overBudget = await organizationsOverBudget(deps, date, rows)
+  for (const row of rows) {
+    if (row.mode !== 'live' || !overBudget.has(row.organizationId)) continue
+    await markSerpFailed(db, row.id, BUDGET_EXCEEDED_MESSAGE)
+    counts.failed += 1
+  }
+  const toPost = rows.filter((r) => r.mode !== 'live' || !overBudget.has(r.organizationId))
+
   const processed = await runUntilDeadline(
-    rows,
+    toPost,
     { concurrency: deps.concurrency ?? DEFAULT_SERP_CONCURRENCY, deadline },
     async (row) => {
       // 送信権を取る。まだ pending で、だれも頼み始めていない行だけ（回収が先に failed にした行は取らない）
@@ -160,12 +199,22 @@ export async function postSerpTasks(
         counts.failed += 1
         return
       }
+      let posted: { taskId: string; costUsd: number | null }
       try {
-        const posted = await deps.serp.providerFor(row.mode).postTask({
+        posted = await deps.serp.providerFor(row.mode).postTask({
           keyword: row.keyword,
           tag: row.id,
           abortSignal: AbortSignal.timeout(deps.timeoutMs ?? DEFAULT_SERP_TIMEOUT_MS),
         })
+      } catch (error) {
+        if (row.mode === 'live') await recordDataForSeoCall(db, row.organizationId, error)
+        await markSerpFailed(db, row.id, `${POST_FAILED_PREFIX}：${errorMessage(error)}`)
+        counts.failed += 1
+        return
+      }
+      // 頼むのには成功した（このあとの保存に失敗しても、API の失敗としては記録しない）
+      if (row.mode === 'live') await recordDataForSeoCall(db, row.organizationId, null)
+      try {
         // 送信結果（task ID・送信時刻・費用）を保存する。status は変えず、pending でも failed でも書く。
         // 頼んでいる間に回収で failed になった行も、DataForSEO では費用がかかっているので記録を残す
         // （failed の行は、task ID があっても結果を取りに行かない。collectSerpResults は pending の行だけを読む）
@@ -177,12 +226,41 @@ export async function postSerpTasks(
         if (saved?.status === 'pending') counts.posted += 1
         else counts.failed += 1
       } catch (error) {
-        await markSerpFailed(db, row.id, `検索を頼めませんでした：${errorMessage(error)}`)
+        console.error('[serp] 頼んだ結果を保存できませんでした', row.id, posted.taskId, error)
+        await markSerpFailed(db, row.id, `${POST_SAVE_FAILED_MESSAGE}（task ID：${posted.taskId}）`)
         counts.failed += 1
       }
     },
   )
-  return { ...counts, remaining: rows.length - processed }
+  return { ...counts, remaining: toPost.length - processed }
+}
+
+/**
+ * 本物で頼むと、月の費用の上限を超える組織。見込みは、その組織の本物の行の数 × 1 件の費用の目安。
+ * 1 回の呼び出し（ジョブの 1 ステップ）の最初に、組織ごとに 1 回だけ確かめる
+ */
+async function organizationsOverBudget(
+  deps: SerpDeps,
+  date: string,
+  rows: readonly { mode: SerpMode; organizationId: string }[],
+): Promise<Set<string>> {
+  // 検索する日（日本時間）の月の費用で確かめる
+  const at = searchDateAt(date)
+  const liveCounts = new Map<string, number>()
+  for (const row of rows) {
+    if (row.mode !== 'live' || !isModeAllowed(deps, row)) continue
+    liveCounts.set(row.organizationId, (liveCounts.get(row.organizationId) ?? 0) + 1)
+  }
+  const over = new Set<string>()
+  for (const [organizationId, count] of liveCounts) {
+    const budget = await checkMonthlyBudget(deps.db, {
+      organizationId,
+      projectedUsd: count * ESTIMATED_TASK_COST_USD,
+      at,
+    })
+    if (!budget.allowed) over.add(organizationId)
+  }
+  return over
 }
 
 export type CollectOptions = SerpSliceOptions & {
@@ -258,7 +336,7 @@ export async function collectSerpResults(
         domain: row.brandDomain,
         competitors: competitors.get(row.brandId) ?? [],
       }
-      const outcome = await collectOne(deps, row, brand)
+      const outcome = await collectOne(deps, row, brand, date)
       counts[outcome] += 1
     },
   )
@@ -321,6 +399,7 @@ async function collectOne(
   deps: SerpDeps,
   row: CollectRow,
   brand: SerpBrand,
+  date: string,
 ): Promise<'succeeded' | 'failed' | 'stillPending'> {
   const timeoutMs = deps.timeoutMs ?? DEFAULT_SERP_TIMEOUT_MS
   // 取りに行く直前に、今の許可を確かめる。許可がなければ、保存した本物の task ID はどこにも渡さない
@@ -340,35 +419,102 @@ async function collectOne(
       },
     })
   } catch (error) {
+    if (row.mode === 'live') await recordDataForSeoCall(deps.db, row.organizationId, error)
     // タスク自体のエラーは取り直しても同じなので、失敗として記録する
     if (error instanceof SerpApiError && error.scope === 'task') {
-      await markSerpFailed(deps.db, row.id, `検索の結果を取得できませんでした：${error.message}`)
+      await markSerpFailed(deps.db, row.id, `${FETCH_FAILED_PREFIX}：${errorMessage(error)}`)
       return 'failed'
     }
     // 障害（HTTP のエラー・応答の形の違い・通信のエラーなど）は、最後のエラーを残して次の回に取り直す
     await recordFetchError(deps.db, row.id, errorMessage(error))
     return 'stillPending'
   }
+  if (row.mode === 'live') await recordDataForSeoCall(deps.db, row.organizationId, null)
   if (fetched.status === 'pending') {
     // 普通に応答が返ってきた（まだ結果が出ていないだけ）ので、前の障害のエラーは消す
     await recordFetchError(deps.db, row.id, null)
     return 'stillPending'
   }
 
-  const extraction = await extractAiOverview(
-    deps.extractorFor(row.organizationId),
-    fetched.serp,
-    brand,
-    AbortSignal.timeout(timeoutMs),
-  )
+  // AI による概要が出なければ抜き出さない（上限も確かめない）
+  const extracted = hasAiOverviewText(fetched.serp)
+    ? await extractWithinBudget(deps, row.organizationId, date, (extractor) =>
+        extractAiOverview(extractor, fetched.serp, brand, AbortSignal.timeout(timeoutMs)),
+      )
+    : { extraction: null, extractionCostUsd: null }
   await saveSerpSuccess(deps.db, {
     serpResultId: row.id,
     serp: fetched.serp,
     raw: fetched.raw,
     brand,
-    extraction,
+    ...extracted,
   })
   return 'succeeded'
+}
+
+/**
+ * AI による概要から名前を抜き出す。本物の AI の抽出器（OpenAI）なら、呼ぶ前に組織の月の費用の上限を確かめる：
+ * - 上限を超える見込み、または上限を決めていて料金表にないモデルなら、本物の AI を呼ばずにルールベースで抜き出す
+ *   （DataForSEO の費用はもうかかっているので、取れた検索結果は捨てずに保存する。どちらで抜き出したかは extractor_model に残る）
+ * - 本物の AI で抜き出したら、その費用（extractionCostUsd）を返す（呼び出しは、抽出器に渡した fetch が記録する）
+ * 月は検索した日（日本時間）の月で確かめる（費用は検索の行に残すので、集計も検索した日の月に入る）
+ */
+async function extractWithinBudget(
+  deps: SerpDeps,
+  organizationId: string,
+  date: string,
+  extract: (extractor: Extractor) => Promise<ExtractionResult | null>,
+): Promise<{ extraction: ExtractionResult | null; extractionCostUsd: number | null }> {
+  const extractor = deps.extractorFor(organizationId)
+  const now = new Date()
+  if (extractor.model !== undefined) {
+    const budget = await checkMonthlyBudget(deps.db, {
+      organizationId,
+      projectedUsd: typicalExtractionCostUsd(extractor.model, now),
+      at: searchDateAt(date),
+    })
+    if (!budget.allowed) {
+      return { extraction: await extract(createRuleBasedExtractor()), extractionCostUsd: null }
+    }
+  }
+  const extraction = await extract(extractor)
+  if (!extraction?.llmCall || extractor.model === undefined) {
+    return { extraction, extractionCostUsd: null }
+  }
+  return {
+    extraction,
+    extractionCostUsd: extractionCostUsd({
+      ...extraction.llmCall,
+      model: extractor.model,
+      at: now,
+    }),
+  }
+}
+
+function hasAiOverviewText(serp: ParsedSerp): boolean {
+  return (serp.aiOverview?.text.trim() ?? '') !== ''
+}
+
+/** 検索する日（日本時間）の正午。その日の月の費用で上限を確かめるのに使う */
+function searchDateAt(date: string): Date {
+  return new Date(`${date}T12:00:00+09:00`)
+}
+
+/** 本物の DataForSEO を 1 回呼んだ結果を記録する。error が null なら成功 */
+async function recordDataForSeoCall(db: Db, organizationId: string, error: unknown) {
+  if (error === null) {
+    await recordExternalApiCall(db, { api: 'dataforseo', organizationId, succeeded: true })
+    return
+  }
+  const serpError = error instanceof SerpApiError ? error : null
+  await recordExternalApiCall(db, {
+    api: 'dataforseo',
+    organizationId,
+    succeeded: false,
+    httpStatus: serpError?.httpStatus ?? null,
+    errorCode: serpError?.statusCode != null ? String(serpError.statusCode) : null,
+    error: errorMessage(error),
+  })
 }
 
 async function competitorsOf(db: Db, brandIds: string[]) {
@@ -481,6 +627,13 @@ async function markSerpFailed(db: Db, id: string, message: string) {
     .where(and(eq(serpResult.id, id), eq(serpResult.status, 'pending')))
 }
 
+/**
+ * 保存するエラーの文言。DataForSEO のステータスコードがあれば付ける
+ * （管理者の画面で、残高切れ・認証の失敗など、待っても直らないエラーを見分けるため）
+ */
 function errorMessage(error: unknown): string {
+  if (error instanceof SerpApiError && error.statusCode !== null) {
+    return `${error.message}（コード ${error.statusCode}）`
+  }
   return error instanceof Error ? error.message : String(error)
 }

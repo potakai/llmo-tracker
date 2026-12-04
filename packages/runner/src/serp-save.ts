@@ -102,6 +102,8 @@ export async function saveSerpSuccess(
     raw: unknown
     brand: SerpBrand
     extraction: ExtractionResult | null
+    /** AI による概要を本物の AI で抜き出した費用の見積もり（ルールベース・抜き出していなければ null） */
+    extractionCostUsd?: number | null
   },
 ): Promise<boolean> {
   const { serp, brand, extraction } = input
@@ -120,6 +122,7 @@ export async function saveSerpSuccess(
         aiOverviewAsynchronous: serp.aiOverview?.asynchronous ?? null,
         aiOverviewText: serp.aiOverview?.text ?? null,
         extractorModel: extraction?.extractorModel ?? null,
+        extractionCostUsd: input.extractionCostUsd ?? null,
         raw: input.raw ?? null,
       })
       .where(and(eq(serpResult.id, input.serpResultId), eq(serpResult.status, 'pending')))

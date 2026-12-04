@@ -183,6 +183,29 @@ describe('LLM での抽出（モックモデル）', () => {
       sentiment: 'negative',
       extractorModel: 'mock-model',
     })
+    // 費用の見積もりと、呼び出しの記録のため、使ったトークン数を返す
+    expect(result.llmCall).toEqual({ inputTokens: 10, outputTokens: 10, failure: null })
+  })
+
+  it('本物の AI で抽出する抽出器は、費用の見積もりのためにモデル名を持つ（ルールベースは持たない）', () => {
+    const extractor = createLlmExtractor({ model: mockModel({}), modelId: 'mock-model' })
+    expect(extractor.model).toBe('mock-model')
+    expect(createRuleBasedExtractor().model).toBeUndefined()
+  })
+
+  it('AI の呼び出しが失敗したら、ルールベースにフォールバックし、失敗の中身を返す', async () => {
+    const failing = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw new Error('接続できません')
+      },
+    })
+    const extractor = createLlmExtractor({ model: failing, modelId: 'mock-model' })
+    const result = await extractor.extract(input('◯◯会計がおすすめです'))
+    expect(result.extractorModel).toBe('rule-based')
+    expect(result.llmCall?.failure).toMatchObject({
+      httpStatus: null,
+      message: expect.stringContaining('接続できません'),
+    })
   })
 
   it('スキーマに合わない JSON が返ったら、ルールベースにフォールバックする', async () => {

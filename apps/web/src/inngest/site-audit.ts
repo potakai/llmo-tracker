@@ -10,7 +10,7 @@ import {
 } from '@llmo/runner'
 import { NonRetriableError } from 'inngest'
 import { db } from '@/lib/db'
-import { getSitePolicy, siteAuditDeps } from '@/lib/site'
+import { loadSiteAuditDeps, loadSitePolicy } from '@/lib/live-policies'
 import { inngest } from './client'
 import { createSiteAuditRequestedEvent, siteAuditRequested } from './events'
 
@@ -52,14 +52,15 @@ export const executeSiteAuditFunction = inngest.createFunction(
   async ({ event, step, logger }) => {
     const { auditId } = event.data
     const prepared = await step.run('prepare', () =>
-      orNonRetriable(() => prepareOrFail(siteAuditDeps(), auditId)),
+      orNonRetriable(async () => prepareOrFail(await loadSiteAuditDeps(), auditId)),
     )
     if (prepared.kind === 'finished') return { auditId, finished: 'early' }
 
     for (let slice = 1; ; slice += 1) {
       const result = await step.run(`pages-${slice}`, () =>
-        orNonRetriable(() =>
-          auditPagesSlice(siteAuditDeps(), auditId, { budgetMs: SLICE_BUDGET_MS }),
+        // 本物のサイトを読む許可は、ステップの最初に DB から 1 回読む（外したら、次のステップから本物を読まない）
+        orNonRetriable(async () =>
+          auditPagesSlice(await loadSiteAuditDeps(), auditId, { budgetMs: SLICE_BUDGET_MS }),
         ),
       )
       if (result.remaining === 0) break
@@ -77,8 +78,8 @@ export const siteAuditWeeklyFunction = inngest.createFunction(
   { id: 'site-audit-weekly', triggers: [{ cron: 'TZ=Asia/Tokyo 0 5 * * 1' }] },
   async ({ event, step, logger }) => {
     const date = tokyoDate(new Date(event.ts ?? Date.now()))
-    const result = await step.run('create', () =>
-      createScheduledSiteAudits(db, date, getSitePolicy().modeFor),
+    const result = await step.run('create', async () =>
+      createScheduledSiteAudits(db, date, (await loadSitePolicy()).modeFor),
     )
     if (result.toDispatch.length > 0) {
       await step.sendEvent('dispatch', result.toDispatch.map(createSiteAuditRequestedEvent))
