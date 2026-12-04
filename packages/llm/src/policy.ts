@@ -14,9 +14,10 @@ export type LiveGrants = {
   allowed: ReadonlySet<string>
   /**
    * 本物にしない組織（デモ組織）。管理者の画面の許可・LIVE_ORGANIZATION_IDS（* を含む）より優先する。
-   * 管理者の画面でもデモは本物にできないが、環境変数の * や、画面を通さずに入れた DB の値でも本物にしないため
+   * 管理者の画面でもデモは本物にできないが、環境変数の * や、画面を通さずに入れた DB の値でも本物にしないため。
+   * 'all' は、デモかどうかを確かめられなかった（DB を読めなかった）ので、どの組織も本物にしない
    */
-  denied?: ReadonlySet<string>
+  denied?: ReadonlySet<string> | 'all'
 }
 
 const NO_GRANTS: LiveGrants = { allowed: new Set() }
@@ -73,30 +74,32 @@ export function liveModeBySwitch(
   if (switchValue !== 'live') return () => 'fake'
   const isAllowedByEnv = isLiveOrganizationAllowed(env)
   return (organizationId) => {
-    if (grants.denied?.has(organizationId)) return 'fake'
+    if (grants.denied === 'all' || grants.denied?.has(organizationId)) return 'fake'
     return grants.allowed.has(organizationId) || isAllowedByEnv(organizationId) ? 'live' : 'fake'
   }
 }
 
 /**
- * live / fake の AI を作る関数を受け取って、組織ごとに使い分けるポリシーを作る。
+ * live / fake の AI を作る関数を受け取って（組織ごとに 1 回だけ作る）、組織ごとに使い分けるポリシーを作る。
  * 作る関数を外から渡すのは、テストで本物の API キーなしに確かめるため。
  */
 export function createLlmPolicyWith<P>(
   env: Env,
-  build: (mode: LlmMode) => { providers: P; extractor: Extractor },
+  build: (mode: LlmMode, organizationId: string) => { providers: P; extractor: Extractor },
   grants: LiveGrants = NO_GRANTS,
 ): LlmPolicy<P> {
   const modeFor = liveModeFor(env, grants)
-  const built = new Map<LlmMode, { providers: P; extractor: Extractor }>()
+  // 組織ごとに作る（本物の API の呼び出しを、組織の ID を付けて記録するため）
+  const built = new Map<string, { providers: P; extractor: Extractor }>()
   return {
     modeFor,
     llmFor(organizationId) {
       const mode = modeFor(organizationId)
-      let llm = built.get(mode)
+      const key = `${mode}:${organizationId}`
+      let llm = built.get(key)
       if (!llm) {
-        llm = build(mode)
-        built.set(mode, llm)
+        llm = build(mode, organizationId)
+        built.set(key, llm)
       }
       return { mode, ...llm }
     },

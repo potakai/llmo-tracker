@@ -1,4 +1,5 @@
 import {
+  analysis,
   brand as brandTable,
   citation,
   type Db,
@@ -10,6 +11,7 @@ import {
 import {
   type AskResult,
   DEMO_MODEL_PREFIX,
+  EXTRACTION_SCHEMA_VERSION,
   type Extractor,
   estimateCostUsd,
   FAKE_MODEL_PREFIX,
@@ -19,13 +21,13 @@ import {
   type Providers,
   providerErrorDetails,
   typicalAnswerCostUsd,
+  typicalExtractionCostUsd,
 } from '@llmo/llm'
-import { and, eq, gte, inArray, isNull, notLike, or, sql } from 'drizzle-orm'
+import { and, eq, gte, inArray, isNull, lt, notLike, or, sql } from 'drizzle-orm'
 import { analyzeRun } from './analyze'
 import { type BudgetStopReason, checkMonthlyBudget } from './budget'
 import { cancelScheduledRunsOfDisabledBrands } from './cancel-run'
 import { DEFAULT_TIMEOUT_MS, runUntilDeadline } from './deadline'
-import { recordExternalApiCall } from './external-api-calls'
 import { hostOf, isSameSite } from './site'
 
 // DB の provider enum と LLM 側の ProviderId がずれたらここで型エラーになる
@@ -153,14 +155,19 @@ export async function executeRunSlice(
   const { providers, extractor, mode } =
     'llmFor' in deps ? deps.llmFor(target.brand.organizationId) : deps
 
-  // 本物で聞き始める前に、月の費用の上限を確かめる（run ごとに 1 回）。始める前（queued）だけでなく、
+  // 本物の AI を初めて使う前に、月の費用の上限を確かめる（run ごとに 1 回）。始める前（queued）だけでなく、
   // フェイクで始まった run が途中で本物に切り替わったときも、その時点で確かめる（liveBudgetCheckedAt が空なら）。
   // 一度確かめて通った run は、途中で上限を超えても最後までやる（確かめたときに、残りの見込みを足しているため）
   if (mode === 'live' && target.liveBudgetCheckedAt === null) {
+    // 見込み：残っている回答の取得と、残っている分析（分析が要る回答と、これから取る回答の分）
     const remaining = await pendingTasks(db, runId, target.brand, options.retryFailedBefore)
+    const analyses = (await countPendingAnalyses(db, runId)) + remaining.length
     const budget = await checkMonthlyBudget(db, {
       organizationId: target.brand.organizationId,
-      projectedUsd: projectedTasksCostUsd(remaining, providers),
+      projectedUsd: sumCosts(
+        projectedTasksCostUsd(remaining, providers),
+        projectedAnalysesCostUsd(analyses, extractor),
+      ),
     })
     if (!budget.allowed) {
       if (await cancelForBudget(db, runId, budget.reason)) {
@@ -187,34 +194,18 @@ export async function executeRunSlice(
   const tasks = await pendingTasks(db, runId, brand, options.retryFailedBefore)
   const hints = { names: [brand.name, ...brand.competitors.map((c) => c.name)] }
   const concurrency = deps.concurrency ?? DEFAULT_CONCURRENCY
-  const organizationId = brand.organizationId
+  // 本物の API の呼び出しは、プロバイダーに渡した fetch が 1 回ごとに記録する（SDK の再試行も含む。createLlmPolicy）
   const asked = await runUntilDeadline(tasks, { concurrency, deadline }, async (task) => {
-    let result: AskResult
     try {
-      result = await providers[task.provider].ask({
+      const result = await providers[task.provider].ask({
         prompt: task.promptText,
         abortSignal: AbortSignal.timeout(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS),
         fakeHints: hints,
       })
+      await saveSuccess(db, runId, task, result, brand.domain)
     } catch (error) {
-      const failure = providerErrorDetails(error)
-      if (mode === 'live') {
-        await recordExternalApiCall(db, {
-          api: task.provider,
-          organizationId,
-          succeeded: false,
-          httpStatus: failure.httpStatus,
-          errorCode: failure.errorCode,
-          error: failure.message,
-        })
-      }
-      await saveFailure(db, runId, task, providers[task.provider].model, failure.message)
-      return
+      await saveFailure(db, runId, task, providers[task.provider].model, error)
     }
-    if (mode === 'live') {
-      await recordExternalApiCall(db, { api: task.provider, organizationId, succeeded: true })
-    }
-    await saveSuccess(db, runId, task, result, brand.domain)
   })
   if (asked < tasks.length) return { done: false }
   // この回で質問を進めて締め切りを過ぎていたら、抽出は次の回に回す（最低 1 件の進捗は質問で済んでいる）
@@ -378,8 +369,9 @@ async function countSearchesThisMonth(
   return row?.searches ?? 0
 }
 
-/** 失敗した回答を保存する。message は describeProviderError の文言（HTTP のステータスと API のエラーコードが頭に付く） */
-async function saveFailure(db: Db, runId: string, task: Task, model: string, message: string) {
+async function saveFailure(db: Db, runId: string, task: Task, model: string, error: unknown) {
+  // HTTP のステータスと API のエラーコードを頭に付ける（「HTTP 429 insufficient_quota: ...」）
+  const message = providerErrorDetails(error).message
   const values = {
     runId,
     promptId: task.promptId,
@@ -498,18 +490,61 @@ export function projectedTasksCostUsd(
 }
 
 /**
- * run 1 回分の、本物の AI の費用の見込み（USD）。質問 × AI × 聞く回数 × 1 回答あたりの目安。
- * 料金表にないモデルがあれば null（「今すぐ計測」を押した時点の確かめに使う）
+ * これから分析する回答の数 × 1 回の抽出の目安（USD）。本物の AI の抽出器（model がある）だけ費用がかかる。
+ * 料金表にない抽出器のモデル（EXTRACTOR_MODEL）なら null（見込みを出せない。上限を決めている組織では止める）
+ */
+export function projectedAnalysesCostUsd(
+  count: number,
+  extractor: Pick<Extractor, 'model'> | undefined,
+  at: Date = new Date(),
+): number | null {
+  if (count === 0 || extractor?.model === undefined) return 0
+  const perAnalysis = typicalExtractionCostUsd(extractor.model, at)
+  return perAnalysis === null ? null : count * perAnalysis
+}
+
+/** 見込みの合計。どれかが null（見込みを出せない）なら null */
+function sumCosts(...costs: (number | null)[]): number | null {
+  return costs.some((c) => c === null) ? null : costs.reduce<number>((sum, c) => sum + (c ?? 0), 0)
+}
+
+/**
+ * run 1 回分の、本物の AI の費用の見込み（USD）。質問 × AI × 聞く回数 × （1 回答の目安 ＋ 1 回の分析の目安）。
+ * 料金表にないモデル（回答の AI・抽出器）があれば null（「今すぐ計測」を押した時点の確かめに使う）
  */
 export function projectedRunCostUsd(
   brand: BrandForTasks,
   providers: Providers,
+  extractor?: Pick<Extractor, 'model'>,
   at: Date = new Date(),
 ): number | null {
-  const tasks = brand.providers.map((provider) => ({ provider }))
-  const perPromptSample = projectedTasksCostUsd(tasks, providers, at)
+  const answers = brand.prompts.length * brand.samplesPerPrompt
+  const perPromptSample = projectedTasksCostUsd(
+    brand.providers.map((provider) => ({ provider })),
+    providers,
+    at,
+  )
   if (perPromptSample === null) return null
-  return brand.prompts.length * brand.samplesPerPrompt * perPromptSample
+  return sumCosts(
+    answers * perPromptSample,
+    projectedAnalysesCostUsd(answers * brand.providers.length, extractor, at),
+  )
+}
+
+/** まだ分析していない（または古い版のスキーマで分析した）、成功した回答の数 */
+async function countPendingAnalyses(db: Db, runId: string): Promise<number> {
+  const [row] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(response)
+    .leftJoin(analysis, eq(analysis.responseId, response.id))
+    .where(
+      and(
+        eq(response.runId, runId),
+        eq(response.status, 'succeeded'),
+        or(isNull(analysis.responseId), lt(analysis.schemaVersion, EXTRACTION_SCHEMA_VERSION)),
+      ),
+    )
+  return row?.count ?? 0
 }
 
 /**

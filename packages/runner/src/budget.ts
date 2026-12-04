@@ -1,4 +1,5 @@
 import {
+  analysis,
   brand as brandTable,
   type Db,
   organizationSetting,
@@ -8,7 +9,7 @@ import {
   serpResult,
 } from '@llmo/db'
 import { DEMO_MODEL_PREFIX, FAKE_MODEL_PREFIX } from '@llmo/llm'
-import { and, eq, gte, inArray, lt, lte, notLike, sql } from 'drizzle-orm'
+import { and, eq, gte, inArray, isNotNull, lt, lte, notLike, sql } from 'drizzle-orm'
 import { tokyoDate } from './daily'
 
 /** 費用の上限で止めたときの理由（run の取り消しの理由・Google の検索の行の error に残す） */
@@ -52,6 +53,7 @@ const ZERO_SPEND: MonthlySpend = { llmUsd: 0, serpUsd: 0, totalUsd: 0 }
 /**
  * 組織ごとの、その月（日本時間）の費用。
  * - AI：本物の回答の response.cost_usd（フェイク・デモの回答は費用がかからないので除く）。月は回答を保存した時刻で決める。
+ *   run の回答の分析（名前の抜き出し）を本物の AI でした費用（analysis.extraction_cost_usd。月は分析を保存した時刻）と、
  *   Google の AI による概要を本物の AI で抜き出した費用（serp_result.extraction_cost_usd）も、AI の分に入れる。
  *   こちらの月は検索した日で決める（検索の行がフェイクでも、抽出が本物なら費用がかかる）
  * - DataForSEO：本物の行の serp_result.cost_usd。月は検索した日（日本時間の日付）で決める
@@ -67,7 +69,7 @@ export async function monthlySpendByOrganization(
   const inOrgs = (column: typeof brandTable.organizationId) =>
     organizationIds ? inArray(column, [...organizationIds]) : undefined
 
-  const [llmRows, serpRows] = await Promise.all([
+  const [llmRows, analysisRows, serpRows] = await Promise.all([
     db
       .select({
         organizationId: brandTable.organizationId,
@@ -82,6 +84,24 @@ export async function monthlySpendByOrganization(
           lt(response.createdAt, month.end),
           notLike(response.model, `${FAKE_MODEL_PREFIX}%`),
           notLike(response.model, `${DEMO_MODEL_PREFIX}%`),
+          inOrgs(brandTable.organizationId),
+        ),
+      )
+      .groupBy(brandTable.organizationId),
+    db
+      .select({
+        organizationId: brandTable.organizationId,
+        usd: sql<string>`coalesce(sum(${analysis.extractionCostUsd}), 0)`,
+      })
+      .from(analysis)
+      .innerJoin(response, eq(response.id, analysis.responseId))
+      .innerJoin(runTable, eq(runTable.id, response.runId))
+      .innerJoin(brandTable, eq(brandTable.id, runTable.brandId))
+      .where(
+        and(
+          gte(analysis.createdAt, month.start),
+          lt(analysis.createdAt, month.end),
+          isNotNull(analysis.extractionCostUsd),
           inOrgs(brandTable.organizationId),
         ),
       )
@@ -111,7 +131,8 @@ export async function monthlySpendByOrganization(
     const next = { ...current, [key]: current[key] + usd }
     result.set(organizationId, { ...next, totalUsd: next.llmUsd + next.serpUsd })
   }
-  for (const row of llmRows) add(row.organizationId, 'llmUsd', Number(row.usd))
+  for (const row of [...llmRows, ...analysisRows])
+    add(row.organizationId, 'llmUsd', Number(row.usd))
   for (const row of serpRows) {
     add(row.organizationId, 'serpUsd', Number(row.usd))
     add(row.organizationId, 'llmUsd', Number(row.extractionUsd))

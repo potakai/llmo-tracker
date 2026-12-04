@@ -82,6 +82,68 @@ describe('loadLiveGrants（管理者の画面の許可を読む）', () => {
   })
 })
 
+/** そのテーブルを読もうとすると失敗する DB（ほかのテーブルはふつうに読める） */
+function failingOn(table: unknown): typeof db {
+  return new Proxy(db, {
+    get(target, property, receiver) {
+      if (property !== 'select') return Reflect.get(target, property, receiver)
+      return (...args: Parameters<typeof db.select>) => {
+        const builder = target.select(...args)
+        return new Proxy(builder, {
+          get(b, p, r) {
+            if (p !== 'from') return Reflect.get(b, p, r)
+            return (from: unknown) => {
+              if (from === table) throw new Error('DB に接続できません')
+              return (b.from as (t: unknown) => unknown).call(b, from)
+            }
+          },
+        })
+      }
+    },
+  })
+}
+
+describe('DB を読めなかったときも、デモ組織は本物にしない', () => {
+  const env = { ...LIVE_ENV, LIVE_ORGANIZATION_IDS: '*' }
+  const modesOf = (grants: Awaited<ReturnType<typeof loadLiveGrants>>, organizationId: string) => [
+    createLlmPolicyWith(env, () => ({ providers: {}, extractor }), grants.llm).modeFor(
+      organizationId,
+    ),
+    createSerpPolicyWith(env, () => createFakeSerpProvider(), grants.serp).modeFor(organizationId),
+    createSitePolicyWith(
+      env,
+      () => {
+        throw new Error('作らない')
+      },
+      grants.site,
+    ).modeFor(organizationId),
+  ]
+
+  async function seedDemoAndNormal() {
+    const demo = await seedBrand()
+    const normal = await seedBrand()
+    await db
+      .update(organization)
+      .set({ metadata: JSON.stringify({ demo: true }) })
+      .where(eq(organization.id, demo.brand.organizationId))
+    return { demo: demo.brand.organizationId, normal: normal.brand.organizationId }
+  }
+
+  it('管理者の画面の設定が読めなくても、デモかどうかが読めれば、環境変数での判定にもデモの除外を引き継ぐ', async () => {
+    const { demo, normal } = await seedDemoAndNormal()
+    const grants = await loadLiveGrants(failingOn(organizationSetting))
+    expect(modesOf(grants, demo)).toEqual(['fake', 'fake', 'fake'])
+    expect(modesOf(grants, normal)).toEqual(['live', 'live', 'live'])
+  })
+
+  it('デモかどうかを確かめられなければ、3 種類とも本物で動かさない', async () => {
+    const { normal } = await seedDemoAndNormal()
+    await setLive(normal, { llmLive: true, serpLive: true, siteLive: true })
+    const grants = await loadLiveGrants(failingOn(organization), normal)
+    expect(modesOf(grants, normal)).toEqual(['fake', 'fake', 'fake'])
+  })
+})
+
 describe('許可を外すと、次のステップからは本物を呼ばない', () => {
   it('AI：run の途中で許可を外すと、次の slice からはフェイクで聞く', async () => {
     const { brand } = await seedBrand({ prompts: ['質問1'], samplesPerPrompt: 2 })

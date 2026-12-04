@@ -49,7 +49,7 @@ export function providerErrorDetails(error: unknown): ProviderErrorDetails {
  * - OpenAI：{ error: { code: 'insufficient_quota', type: ... } }
  * - Gemini：{ error: { code: 429, status: 'RESOURCE_EXHAUSTED' } }
  */
-function apiErrorCode(body: unknown): string | null {
+export function apiErrorCode(body: unknown): string | null {
   if (typeof body !== 'object' || body === null || !('error' in body)) return null
   const inner = (body as { error: unknown }).error
   if (typeof inner !== 'object' || inner === null) return null

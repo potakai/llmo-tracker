@@ -147,6 +147,7 @@ describe('管理者の API', () => {
       'openai',
       'gemini',
       'dataforseo',
+      'site',
     ])
   })
 })

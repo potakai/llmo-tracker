@@ -1,5 +1,4 @@
 import { type Db, type ExternalApi, externalApiCall } from '@llmo/db'
-import type { ExtractionResult } from '@llmo/llm'
 import { lt } from 'drizzle-orm'
 
 /** 外部 API の呼び出しの記録を残す日数。管理者の画面は直近 24 時間しか見ないが、調べるときのために少し長めに残す */
@@ -43,22 +42,4 @@ export async function pruneExternalApiCalls(db: Db, now: Date = new Date()): Pro
     .where(lt(externalApiCall.calledAt, cutoff))
     .returning({ id: externalApiCall.id })
   return deleted.length
-}
-
-/** 本物の AI（OpenAI）で抽出したときだけ、その呼び出しを記録する（ルールベースの抽出は API を呼んでいない） */
-export async function recordExtractionCall(
-  db: Db,
-  organizationId: string,
-  result: ExtractionResult,
-): Promise<void> {
-  const call = result.llmCall
-  if (!call) return
-  await recordExternalApiCall(db, {
-    api: 'openai',
-    organizationId,
-    succeeded: call.failure === null,
-    httpStatus: call.failure?.httpStatus,
-    errorCode: call.failure?.errorCode,
-    error: call.failure?.message,
-  })
 }

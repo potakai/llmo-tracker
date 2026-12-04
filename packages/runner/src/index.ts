@@ -29,6 +29,7 @@ export {
   type ExecuteRunDeps,
   executeRun,
   executeRunSlice,
+  projectedAnalysesCostUsd,
   projectedRunCostUsd,
   projectedTasksCostUsd,
   type RunLlm,
@@ -44,7 +45,7 @@ export {
   pruneExternalApiCalls,
   recordExternalApiCall,
 } from './external-api-calls'
-export { EMPTY_LIVE_GRANTS, type LiveGrantsByKind, loadLiveGrants } from './live-access'
+export { type LiveGrantsByKind, loadLiveGrants } from './live-access'
 export {
   abandonRun,
   type ClosedRun,

@@ -1,8 +1,12 @@
 import { analysis, type Db, mention, response, run } from '@llmo/db'
-import { EXTRACTION_SCHEMA_VERSION, type ExtractionResult, type Extractor } from '@llmo/llm'
+import {
+  EXTRACTION_SCHEMA_VERSION,
+  type ExtractionResult,
+  type Extractor,
+  extractionCostUsd,
+} from '@llmo/llm'
 import { and, eq, isNull, lt, or } from 'drizzle-orm'
 import { DEFAULT_TIMEOUT_MS, runUntilDeadline } from './deadline'
-import { recordExtractionCall } from './external-api-calls'
 
 export type AnalyzeDeps = {
   db: Db
@@ -60,15 +64,30 @@ export async function analyzeRun(
         })),
         abortSignal: AbortSignal.timeout(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS),
       })
-      // 本物の AI で抽出したときだけ、外部 API の呼び出しとして記録する
-      await recordExtractionCall(db, brand.organizationId, result)
-      await saveAnalysis(db, row.id, result)
+      await saveAnalysis(db, row.id, result, extractionCostOf(deps.extractor, result))
     },
   )
   return { analyzed, remaining: rows.length - analyzed }
 }
 
-async function saveAnalysis(db: Db, responseId: string, result: ExtractionResult) {
+/**
+ * 本物の AI（抽出器）で抜き出した費用の見積もり。ルールベース・費用のわからないもの（料金表にない・トークン数が取れない）は null。
+ * 失敗してルールベースに切り替えたときも、トークン数が取れないので null（既知の制限）
+ */
+function extractionCostOf(extractor: Extractor, result: ExtractionResult): number | null {
+  if (extractor.model === undefined || !result.llmCall) return null
+  return extractionCostUsd({ ...result.llmCall, model: extractor.model, at: new Date() })
+}
+
+/**
+ * 分析を保存する（あれば上書き）。再分析で上書きすると、前の分析の費用は消える（既知の制限。再分析は手で流すときだけ）
+ */
+async function saveAnalysis(
+  db: Db,
+  responseId: string,
+  result: ExtractionResult,
+  costUsd: number | null,
+) {
   const values = {
     responseId,
     status: 'succeeded' as const,
@@ -78,6 +97,7 @@ async function saveAnalysis(db: Db, responseId: string, result: ExtractionResult
     extractorModel: result.extractorModel,
     schemaVersion: result.schemaVersion,
     raw: result.raw,
+    extractionCostUsd: costUsd,
   }
   await db.transaction(async (tx) => {
     await tx

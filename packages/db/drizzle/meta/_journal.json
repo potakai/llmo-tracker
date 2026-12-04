@@ -78,6 +78,13 @@
       "when": 1796376920796,
       "tag": "0010_cultured_lester",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796379868276,
+      "tag": "0011_smooth_serpent_society",
+      "breakpoints": true
     }
   ]
 }

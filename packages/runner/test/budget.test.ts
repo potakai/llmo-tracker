@@ -1,4 +1,4 @@
-import { organizationSetting, response, run, serpResult } from '@llmo/db'
+import { analysis, organizationSetting, response, run, serpResult } from '@llmo/db'
 import {
   type AnswerProvider,
   createFakeProvider,
@@ -6,6 +6,7 @@ import {
   DEFAULT_GEMINI_MODEL,
   DEFAULT_OPENAI_MODEL,
   type Extractor,
+  typicalExtractionCostUsd,
 } from '@llmo/llm'
 import { createFakeSerpProvider, type SerpProvider } from '@llmo/serp'
 import { and, eq } from 'drizzle-orm'
@@ -431,5 +432,106 @@ describe('Google の AI による概要の抽出（本物の AI）の前の、�
   it('上限のない組織では、料金表にないモデルでも本物の AI で抜き出す', async () => {
     const { calls } = await collectWithLiveExtractor('2032-03-01', null, 'unknown-extractor')
     expect(calls).toBe(1)
+  })
+})
+
+describe('run の中の回答の分析（名前の抜き出し）の費用', () => {
+  it('本物の抽出器で分析した費用を保存し、今月の費用（AI の分）に入れる', async () => {
+    const { brand } = await seedBrand({ prompts: ['質問'], samplesPerPrompt: 1 })
+    const { providers } = countingProviders({
+      openai: pricedFake('openai'),
+      gemini: pricedFake('gemini'),
+    })
+    const { live, calls } = liveExtractor()
+    const [created] = await db
+      .insert(run)
+      .values({ brandId: brand.id, trigger: 'manual' })
+      .returning()
+
+    await executeRun({ db, providers, extractor: live, mode: 'live' }, created!.id)
+
+    expect(calls.count).toBe(2)
+    const answers = await db.select().from(response).where(eq(response.runId, created!.id))
+    const analyses = await db
+      .select({ costUsd: analysis.extractionCostUsd })
+      .from(analysis)
+      .innerJoin(response, eq(response.id, analysis.responseId))
+      .where(eq(response.runId, created!.id))
+    expect(analyses).toHaveLength(2)
+    for (const a of analyses) expect(a.costUsd).toBeGreaterThan(0)
+    const answerUsd = answers.reduce((sum, a) => sum + (a.costUsd ?? 0), 0)
+    const analysisUsd = analyses.reduce((sum, a) => sum + (a.costUsd ?? 0), 0)
+    const spend = await monthlySpendOf(db, brand.organizationId, new Date())
+    expect(spend.llmUsd).toBeCloseTo(answerUsd + analysisUsd, 6)
+  })
+
+  it('「今すぐ計測」などの見込みにも、回答ごとの分析の費用を足す', () => {
+    const brand = {
+      prompts: [{ id: 'p1', text: '質問' }],
+      providers: ['openai', 'gemini'] as ('openai' | 'gemini')[],
+      samplesPerPrompt: 2,
+    }
+    const { providers } = countingProviders({
+      openai: pricedFake('openai'),
+      gemini: pricedFake('gemini'),
+    })
+    const at = new Date('2026-12-01T00:00:00Z')
+    const answersOnly = projectedRunCostUsd(brand, providers, undefined, at) ?? Number.NaN
+    const withAnalysis =
+      projectedRunCostUsd(brand, providers, liveExtractor().live, at) ?? Number.NaN
+    const perAnalysis = typicalExtractionCostUsd(DEFAULT_EXTRACTOR_MODEL, at) ?? Number.NaN
+    expect(withAnalysis).toBeCloseTo(answersOnly + 4 * perAnalysis, 6)
+    expect(projectedRunCostUsd(brand, providers, liveExtractor('unknown').live, at)).toBeNull()
+  })
+
+  /** 回答はフェイクでそろっていて、分析だけが残っている run を、本物の抽出器で進める */
+  async function analysisOnlyRun(budgetUsd: number | null, extractorModel?: string) {
+    const { brand, prompts } = await seedBrand({ prompts: ['質問'], samplesPerPrompt: 1 })
+    const [created] = await db
+      .insert(run)
+      .values({ brandId: brand.id, trigger: 'manual', status: 'running', startedAt: new Date() })
+      .returning()
+    await db.insert(response).values(
+      (['openai', 'gemini'] as const).map((provider) => ({
+        runId: created!.id,
+        promptId: prompts[0]!.id,
+        provider,
+        model: `fake-${provider}`,
+        sampleIndex: 0,
+        status: 'succeeded' as const,
+        answerText: '◯◯会計がおすすめです',
+      })),
+    )
+    await setBudget(brand.organizationId, budgetUsd)
+    const { providers } = countingProviders({
+      openai: pricedFake('openai'),
+      gemini: pricedFake('gemini'),
+    })
+    const { live, calls } = liveExtractor(extractorModel)
+    const result = await executeRunSlice(
+      { db, providers, extractor: live, mode: 'live' },
+      created!.id,
+      { budgetMs: Number.POSITIVE_INFINITY },
+    )
+    const [saved] = await db.select().from(run).where(eq(run.id, created!.id))
+    return { result, saved, calls: calls.count }
+  }
+
+  it('回答がそろって分析だけが残っている run が本物に切り替わっても、分析の見込みで上限を確かめて止める', async () => {
+    const { saved, calls } = await analysisOnlyRun(0)
+    expect(calls).toBe(0)
+    expect(saved).toMatchObject({ status: 'cancelled', cancelReason: 'budget_exceeded' })
+  })
+
+  it('分析の見込みが上限に収まれば、本物の抽出器で分析する', async () => {
+    const { result, calls } = await analysisOnlyRun(100)
+    expect(calls).toBe(2)
+    expect(result).toMatchObject({ done: true })
+  })
+
+  it('上限を決めている組織で、抽出器のモデルが料金表にないなら、理由を付けて止める', async () => {
+    const { saved, calls } = await analysisOnlyRun(100, 'unknown-extractor')
+    expect(calls).toBe(0)
+    expect(saved).toMatchObject({ status: 'cancelled', cancelReason: 'cost_unknown' })
   })
 })

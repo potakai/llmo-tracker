@@ -30,6 +30,7 @@ import {
 } from './deps'
 import { CITED_LOOKBACK_DAYS, MAX_AUDIT_PAGES, MAX_SITEMAP_FILES } from './limits'
 import { checkRows, type PageOutcome, pageRowValues, readPage } from './read-page'
+import { recordingSiteFetcher } from './recording-fetcher'
 
 /** サイト全体の材料（site_audit.site_facts に保存する） */
 export type SiteFacts = {
@@ -79,7 +80,12 @@ export async function prepareSiteAudit(
 
   // robots.txt 自体のほかは、どのリクエストの前にも robots.txt を当てる（llms.txt・sitemap・トップページも）
   const fetcher = createRobotsGuardedFetcher(
-    deps.fetcherFor(audit.mode, { registeredDomain: audit.domain, brandName: audit.brandName }),
+    // 本物のサイトを読むたびに記録する（robots.txt で止めたものは送らないので記録しない）
+    recordingSiteFetcher(
+      db,
+      audit.organizationId,
+      deps.fetcherFor(audit.mode, { registeredDomain: audit.domain, brandName: audit.brandName }),
+    ),
   )
   const origin = siteOrigin(audit.domain)
   const robots = await fetcher.robotsFor(origin)

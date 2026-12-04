@@ -325,6 +325,8 @@ export const analysis = pgTable('analysis', {
   schemaVersion: smallint().notNull(),
   /** Zod で検証した抽出結果そのまま */
   raw: jsonb(),
+  /** 本物の AI（抽出器）で抜き出した費用の見積もり（USD）。ルールベースなら null。月の費用の AI の分に入れる */
+  extractionCostUsd: numeric({ precision: 10, scale: 6, mode: 'number' }),
   createdAt: createdAt(),
 })
 

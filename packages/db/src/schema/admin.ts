@@ -92,8 +92,11 @@ export const organizationSettingChange = pgTable(
 // external_api_call: 外部 API を呼んだ結果の記録（管理者の画面の、直近 24 時間のエラーの集計に使う）
 // ---------------------------------------------------------------------------
 
-/** 状態を見る外部 API。増やすとき（GA4・Search Console など）は、ここと packages/runner の api-health.ts を足す */
-export const EXTERNAL_APIS = ['openai', 'gemini', 'dataforseo'] as const
+/**
+ * 状態を見る外部 API。site = サイト診断で本物のサイトを読む（robots.txt・ページの取得）。
+ * 増やすとき（GA4・Search Console など）は、ここと packages/runner の api-health.ts を足す
+ */
+export const EXTERNAL_APIS = ['openai', 'gemini', 'dataforseo', 'site'] as const
 export type ExternalApi = (typeof EXTERNAL_APIS)[number]
 export const externalApiEnum = pgEnum('external_api', EXTERNAL_APIS)
 

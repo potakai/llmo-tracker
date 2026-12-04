@@ -23,7 +23,7 @@ import {
 import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, type SQL, sql } from 'drizzle-orm'
 import { BUDGET_EXCEEDED_MESSAGE, checkMonthlyBudget } from './budget'
 import { runUntilDeadline } from './deadline'
-import { recordExternalApiCall, recordExtractionCall } from './external-api-calls'
+import { recordExternalApiCall } from './external-api-calls'
 import { listScheduledBrands } from './scheduled-brands'
 import { DEFAULT_SERP_STALE_AFTER_MINUTES, SERP_JOB_DEADLINE_MINUTES } from './serp-limits'
 import { extractAiOverview, type SerpBrand, saveSerpSuccess } from './serp-save'
@@ -46,6 +46,9 @@ export const SERP_API_ERROR_PREFIXES = [
   '検索の結果を取得できませんでした',
 ] as const
 const [POST_FAILED_PREFIX, FETCH_FAILED_PREFIX] = SERP_API_ERROR_PREFIXES
+/** 頼むのには成功したが、task ID などの保存に失敗した（API のエラーではない） */
+const POST_SAVE_FAILED_MESSAGE =
+  '検索は頼めましたが、結果を取りに行くための情報を保存できませんでした'
 
 export type SerpDeps = {
   db: Db
@@ -196,12 +199,22 @@ export async function postSerpTasks(
         counts.failed += 1
         return
       }
+      let posted: { taskId: string; costUsd: number | null }
       try {
-        const posted = await deps.serp.providerFor(row.mode).postTask({
+        posted = await deps.serp.providerFor(row.mode).postTask({
           keyword: row.keyword,
           tag: row.id,
           abortSignal: AbortSignal.timeout(deps.timeoutMs ?? DEFAULT_SERP_TIMEOUT_MS),
         })
+      } catch (error) {
+        if (row.mode === 'live') await recordDataForSeoCall(db, row.organizationId, error)
+        await markSerpFailed(db, row.id, `${POST_FAILED_PREFIX}：${errorMessage(error)}`)
+        counts.failed += 1
+        return
+      }
+      // 頼むのには成功した（このあとの保存に失敗しても、API の失敗としては記録しない）
+      if (row.mode === 'live') await recordDataForSeoCall(db, row.organizationId, null)
+      try {
         // 送信結果（task ID・送信時刻・費用）を保存する。status は変えず、pending でも failed でも書く。
         // 頼んでいる間に回収で failed になった行も、DataForSEO では費用がかかっているので記録を残す
         // （failed の行は、task ID があっても結果を取りに行かない。collectSerpResults は pending の行だけを読む）
@@ -210,12 +223,11 @@ export async function postSerpTasks(
           .set({ taskId: posted.taskId, postedAt: sql`now()`, costUsd: posted.costUsd })
           .where(eq(serpResult.id, row.id))
           .returning({ status: serpResult.status })
-        if (row.mode === 'live') await recordDataForSeoCall(db, row.organizationId, null)
         if (saved?.status === 'pending') counts.posted += 1
         else counts.failed += 1
       } catch (error) {
-        if (row.mode === 'live') await recordDataForSeoCall(db, row.organizationId, error)
-        await markSerpFailed(db, row.id, `${POST_FAILED_PREFIX}：${errorMessage(error)}`)
+        console.error('[serp] 頼んだ結果を保存できませんでした', row.id, posted.taskId, error)
+        await markSerpFailed(db, row.id, `${POST_SAVE_FAILED_MESSAGE}（task ID：${posted.taskId}）`)
         counts.failed += 1
       }
     },
@@ -444,7 +456,7 @@ async function collectOne(
  * AI による概要から名前を抜き出す。本物の AI の抽出器（OpenAI）なら、呼ぶ前に組織の月の費用の上限を確かめる：
  * - 上限を超える見込み、または上限を決めていて料金表にないモデルなら、本物の AI を呼ばずにルールベースで抜き出す
  *   （DataForSEO の費用はもうかかっているので、取れた検索結果は捨てずに保存する。どちらで抜き出したかは extractor_model に残る）
- * - 本物の AI で抜き出したら、その費用（extractionCostUsd）を返し、呼び出しを記録する
+ * - 本物の AI で抜き出したら、その費用（extractionCostUsd）を返す（呼び出しは、抽出器に渡した fetch が記録する）
  * 月は検索した日（日本時間）の月で確かめる（費用は検索の行に残すので、集計も検索した日の月に入る）
  */
 async function extractWithinBudget(
@@ -469,7 +481,6 @@ async function extractWithinBudget(
   if (!extraction?.llmCall || extractor.model === undefined) {
     return { extraction, extractionCostUsd: null }
   }
-  await recordExtractionCall(deps.db, organizationId, extraction)
   return {
     extraction,
     extractionCostUsd: extractionCostUsd({

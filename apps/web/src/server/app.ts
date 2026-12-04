@@ -44,7 +44,9 @@ export type AppDeps = {
    */
   runLlmFor?: (
     organizationId: string,
-  ) => Pick<RunLlm, 'mode' | 'providers'> | Promise<Pick<RunLlm, 'mode' | 'providers'>>
+  ) =>
+    | Pick<RunLlm, 'mode' | 'providers' | 'extractor'>
+    | Promise<Pick<RunLlm, 'mode' | 'providers' | 'extractor'>>
 }
 
 /** デモのユーザーでも使ってよい Better Auth の書き込み系（ログイン・ログアウト・別アカウントの作成） */

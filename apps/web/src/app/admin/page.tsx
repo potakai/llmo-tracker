@@ -49,6 +49,7 @@ const API_LABEL: Record<ApiHealth['api'], string> = {
   openai: 'OpenAI（ChatGPT）',
   gemini: 'Gemini',
   dataforseo: 'DataForSEO',
+  site: 'サイト診断（サイトの取得）',
 }
 
 function ApiHealthSection({ apis }: { apis: ApiHealth[] }) {

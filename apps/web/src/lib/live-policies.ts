@@ -1,9 +1,9 @@
 import 'server-only'
 import { createLlmPolicy, type LlmPolicy, type Providers } from '@llmo/llm'
 import {
-  EMPTY_LIVE_GRANTS,
   type LiveGrantsByKind,
   loadLiveGrants,
+  recordExternalApiCall,
   type SiteAuditDeps,
 } from '@llmo/runner'
 import { createSerpPolicy, type SerpPolicy } from '@llmo/serp'
@@ -23,25 +23,21 @@ import { db } from '@/lib/db'
 export type LivePolicies = { llm: LlmPolicy<Providers>; serp: SerpPolicy; site: SitePolicy }
 
 /**
- * 管理者の画面の許可を DB から読む。organizationId を渡すと、その組織の分だけ読む。
- * DB が読めないときは、環境変数（LIVE_ORGANIZATION_IDS）の許可だけで判定する（予備）
+ * 本物を使う許可を DB から読む。organizationId を渡すと、その組織の分だけ読む。
+ * 管理者の画面の設定が読めないときは環境変数（LIVE_ORGANIZATION_IDS）だけで判定し、
+ * デモかどうかを確かめられないときは、どの組織も本物にしない（loadLiveGrants）
  */
 export async function loadGrants(organizationId?: string): Promise<LiveGrantsByKind> {
-  try {
-    return await loadLiveGrants(db, organizationId)
-  } catch (error) {
-    console.error(
-      '[live] 本物を使う許可を DB から読めませんでした。環境変数の許可だけで判定します',
-      error,
-    )
-    return EMPTY_LIVE_GRANTS
-  }
+  return loadLiveGrants(db, organizationId)
 }
 
 export async function loadLivePolicies(organizationId?: string): Promise<LivePolicies> {
   const grants = await loadGrants(organizationId)
   return {
-    llm: createLlmPolicy(process.env, grants.llm),
+    // 本物の AI へのリクエストは、SDK の再試行も含めて 1 回ごとに記録する
+    llm: createLlmPolicy(process.env, grants.llm, {
+      onApiCall: (call) => recordExternalApiCall(db, call),
+    }),
     serp: createSerpPolicy(process.env, grants.serp),
     site: createSitePolicy(process.env, grants.site),
   }

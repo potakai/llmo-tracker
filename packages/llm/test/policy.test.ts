@@ -76,6 +76,18 @@ describe('デモ組織は本物にしない（DB の許可・環境変数より�
   })
 })
 
+describe('デモ組織かを確かめられないとき（DB を読めなかった）', () => {
+  it('denied が all なら、DB の許可・LIVE_ORGANIZATION_IDS（* を含む）があっても、すべて fake', () => {
+    const unknown = { allowed: new Set([ORG_A]), denied: 'all' as const }
+    expect(liveModeFor({ LLM_MODE: 'live', LIVE_ORGANIZATION_IDS: '*' }, unknown)(ORG_A)).toBe(
+      'fake',
+    )
+    expect(liveModeFor({ LLM_MODE: 'live', LIVE_ORGANIZATION_IDS: ORG_B }, unknown)(ORG_B)).toBe(
+      'fake',
+    )
+  })
+})
+
 describe('createLlmPolicyWith', () => {
   it('組織に合った AI を返し、live / fake それぞれ 1 回だけ作る', () => {
     const built: string[] = []

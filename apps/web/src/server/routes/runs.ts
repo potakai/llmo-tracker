@@ -24,6 +24,7 @@ export const createRunRoutes = (deps: AppDeps) => {
 
   /**
    * 「今すぐ計測」を押した時点で、本物の AI の組織なら、月の費用の上限を確かめる（超える見込みなら run を作らずに断る）。
+   * 見込みは、回答の取得と回答の分析（名前の抜き出し）の両方。
    * 実行するときにも確かめ直す（押してから始まるまでに、ほかの計測で費用が増えることがあるため）
    */
   async function assertWithinBudget(
@@ -34,7 +35,7 @@ export const createRunRoutes = (deps: AppDeps) => {
     if (llm.mode !== 'live') return
     const budget = await checkMonthlyBudget(db, {
       organizationId,
-      projectedUsd: projectedRunCostUsd(brand, llm.providers),
+      projectedUsd: projectedRunCostUsd(brand, llm.providers, llm.extractor),
     })
     if (budget.allowed) return
     throw budget.reason === 'cost_unknown' ? errors.costUnknown() : errors.budgetExceeded()
