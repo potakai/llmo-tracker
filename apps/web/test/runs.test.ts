@@ -1,4 +1,8 @@
+import { brand, organizationSetting } from '@llmo/db'
+import { createFakeProvider, DEFAULT_GEMINI_MODEL, DEFAULT_OPENAI_MODEL } from '@llmo/llm'
+import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
+import { db } from '@/lib/db'
 import { createApp } from '@/server/app'
 import { TestClient } from './helpers'
 
@@ -111,5 +115,67 @@ describe('ジョブに渡せなかったとき', () => {
     fail = false
     const retry = await client.post(`/api/brands/${brandId}/runs`, {})
     expect(retry.status).toBe(202)
+  })
+})
+
+describe('今すぐ計測と、月の費用の上限', () => {
+  /** 本物の AI で計測する組織として動くアプリ（料金表にあるモデル名を名乗るフェイク） */
+  async function setupLiveBrand(budgetUsd: number | null, openaiModel = DEFAULT_OPENAI_MODEL) {
+    const dispatched: string[] = []
+    const live = createApp({
+      dispatchRun: (runId) => {
+        dispatched.push(runId)
+      },
+      llmModeFor: () => 'live',
+      runLlmFor: () => ({
+        mode: 'live',
+        providers: {
+          openai: { ...createFakeProvider('openai'), model: openaiModel },
+          gemini: { ...createFakeProvider('gemini'), model: DEFAULT_GEMINI_MODEL },
+        },
+      }),
+    })
+    const client = new TestClient(live)
+    await client.signUp(`budget-${crypto.randomUUID().slice(0, 8)}`)
+    await client.createOrganization('Budget Inc')
+    const { json } = await client.post('/api/brands', { name: '◯◯会計', prompts: ['質問'] })
+    const brandId = json.brand.id as string
+    const [found] = await db.select().from(brand).where(eq(brand.id, brandId))
+    if (budgetUsd !== null) {
+      await db
+        .insert(organizationSetting)
+        .values({ organizationId: found!.organizationId, monthlyBudgetUsd: budgetUsd })
+    }
+    return { client, brandId, dispatched }
+  }
+
+  it('上限を超える見込みなら、押した時点で断り、run を作らない', async () => {
+    const { client, brandId, dispatched } = await setupLiveBrand(0)
+
+    const res = await client.post(`/api/brands/${brandId}/runs`, {})
+
+    expect(res.status).toBe(409)
+    expect(res.json.error).toMatchObject({
+      code: 'BUDGET_EXCEEDED',
+      message: '今月の費用の上限に達しています',
+    })
+    expect(dispatched).toEqual([])
+    const list = await client.get(`/api/brands/${brandId}/runs`)
+    expect(list.json.runs).toEqual([])
+  })
+
+  it('上限に収まる見込みなら、受け付ける', async () => {
+    const { client, brandId, dispatched } = await setupLiveBrand(100)
+    const res = await client.post(`/api/brands/${brandId}/runs`, {})
+    expect(res.status).toBe(202)
+    expect(dispatched).toHaveLength(1)
+  })
+
+  it('上限を決めている組織で、料金表にないモデルなら、押した時点で断る', async () => {
+    const { client, brandId, dispatched } = await setupLiveBrand(100, 'gpt-unknown')
+    const res = await client.post(`/api/brands/${brandId}/runs`, {})
+    expect(res.status).toBe(409)
+    expect(res.json.error.code).toBe('COST_UNKNOWN')
+    expect(dispatched).toEqual([])
   })
 })

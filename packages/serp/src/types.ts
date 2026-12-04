@@ -95,6 +95,8 @@ export class SerpApiError extends Error {
     /** DataForSEO のステータスコード。HTTP のエラーや応答の形の違いでは null */
     readonly statusCode: number | null,
     readonly scope: SerpErrorScope,
+    /** HTTP のエラーのときの、HTTP のステータス（それ以外は null） */
+    readonly httpStatus: number | null = null,
   ) {
     super(message)
     this.name = 'SerpApiError'

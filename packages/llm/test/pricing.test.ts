@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   estimateCostUsd,
+  extractionCostUsd,
   GEMINI_FREE_SEARCHES_PER_MONTH,
   hasFreeSearchTier,
   typicalAnswerCostUsd,
+  typicalExtractionCostUsd,
 } from '../src'
 
 const NOV_2026 = new Date('2026-11-21T00:00:00Z')
@@ -173,5 +175,33 @@ describe('typicalAnswerCostUsd', () => {
 
   it('料金表にないモデルは null', () => {
     expect(typicalAnswerCostUsd({ provider: 'openai', model: 'unknown', at: NOV_2026 })).toBeNull()
+  })
+})
+
+describe('抽出（OpenAI）の費用', () => {
+  const at = new Date('2026-12-01T00:00:00Z')
+
+  it('使ったトークン数から、抽出のモデルの単価で見積もる（検索はしない）', () => {
+    // gpt-5.4-mini：入力 $0.75 / 出力 $4.5（100 万トークンあたり）
+    expect(
+      extractionCostUsd({
+        model: 'gpt-5.4-mini',
+        inputTokens: 1_000_000,
+        outputTokens: 100_000,
+        at,
+      }),
+    ).toBeCloseTo(0.75 + 0.45)
+  })
+
+  it('料金表にないモデルや、トークン数が取れなかったときは null', () => {
+    expect(extractionCostUsd({ model: 'unknown', inputTokens: 1, outputTokens: 1, at })).toBeNull()
+    expect(
+      extractionCostUsd({ model: 'gpt-5.4-mini', inputTokens: null, outputTokens: 1, at }),
+    ).toBeNull()
+  })
+
+  it('1 回の抽出の目安は 0 より大きく、料金表にないモデルは null', () => {
+    expect(typicalExtractionCostUsd('gpt-5.4-mini', at)).toBeGreaterThan(0)
+    expect(typicalExtractionCostUsd('unknown', at)).toBeNull()
   })
 })

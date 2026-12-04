@@ -9,7 +9,9 @@ import {
   index,
   jsonb,
   numeric,
+  pgEnum,
   pgTable,
+  smallint,
   text,
   timestamp,
   uuid,
@@ -86,5 +88,45 @@ export const organizationSettingChange = pgTable(
   ],
 )
 
+// ---------------------------------------------------------------------------
+// external_api_call: 外部 API を呼んだ結果の記録（管理者の画面の、直近 24 時間のエラーの集計に使う）
+// ---------------------------------------------------------------------------
+
+/** 状態を見る外部 API。増やすとき（GA4・Search Console など）は、ここと packages/runner の api-health.ts を足す */
+export const EXTERNAL_APIS = ['openai', 'gemini', 'dataforseo'] as const
+export type ExternalApi = (typeof EXTERNAL_APIS)[number]
+export const externalApiEnum = pgEnum('external_api', EXTERNAL_APIS)
+
+/**
+ * 本物の外部 API を 1 回呼ぶたびに 1 行足す（書き換えない）。回答・検索の行はリトライで上書きされるので、
+ * 失敗の記録が消えないよう、ここに別に残す。古い行は定期の処理で消す（packages/runner の pruneExternalApiCalls）
+ */
+export const externalApiCall = pgTable(
+  'external_api_call',
+  {
+    id: uuid()
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    api: externalApiEnum().notNull(),
+    /** 呼び出しの費用を使った組織 */
+    organizationId: uuid()
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    calledAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    succeeded: boolean().notNull(),
+    /** 失敗したときの HTTP のステータス（取れなければ null） */
+    httpStatus: smallint(),
+    /** 失敗したときの API のエラーコード（OpenAI の insufficient_quota、DataForSEO の 40210 など。取れなければ null） */
+    errorCode: text(),
+    /** 失敗したときの文言 */
+    error: text(),
+  },
+  (t) => [
+    index('external_api_call_called_at_idx').on(t.calledAt),
+    index('external_api_call_api_called_at_idx').on(t.api, t.calledAt),
+  ],
+)
+
 export type OrganizationSetting = typeof organizationSetting.$inferSelect
 export type OrganizationSettingChange = typeof organizationSettingChange.$inferSelect
+export type ExternalApiCall = typeof externalApiCall.$inferSelect

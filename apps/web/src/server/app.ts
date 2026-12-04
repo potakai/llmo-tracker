@@ -1,4 +1,5 @@
 import type { LlmMode } from '@llmo/llm'
+import type { RunLlm } from '@llmo/runner'
 import { Hono } from 'hono'
 import { auth } from '@/lib/auth'
 import { loadLlmPolicy } from '@/lib/live-policies'
@@ -37,6 +38,13 @@ export type AppDeps = {
    * （createLlmPolicy と同じ判定。リクエストごとに DB の許可を読む）。テストで live の組織を作るときに差し替える
    */
   llmModeFor?: (organizationId: string) => LlmMode | Promise<LlmMode>
+  /**
+   * 「今すぐ計測」を押した時点で、月の費用の上限を確かめるのに使う AI（本物か・どのモデルか）。
+   * 省略すると、管理者の画面の許可をそのリクエストで読んで決める（loadLlmPolicy）。テストで本物の組織を作るときに差し替える
+   */
+  runLlmFor?: (
+    organizationId: string,
+  ) => Pick<RunLlm, 'mode' | 'providers'> | Promise<Pick<RunLlm, 'mode' | 'providers'>>
 }
 
 /** デモのユーザーでも使ってよい Better Auth の書き込み系（ログイン・ログアウト・別アカウントの作成） */

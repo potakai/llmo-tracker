@@ -6,12 +6,20 @@ export type LlmMode = 'live' | 'fake'
 type Env = Record<string, string | undefined>
 
 /**
- * 管理者の画面で本物にしてある組織の ID（DB の organization_setting から、種類ごとに読んだもの）。
+ * DB から読んだ、本物を使う許可（種類ごとに読んだもの）。
  * ポリシーは DB を読まない。読む側（ジョブのステップ・画面のリクエスト）が、その時点の許可を読んで渡す
  */
-export type LiveGrants = ReadonlySet<string>
+export type LiveGrants = {
+  /** 管理者の画面で本物にしてある組織（organization_setting） */
+  allowed: ReadonlySet<string>
+  /**
+   * 本物にしない組織（デモ組織）。管理者の画面の許可・LIVE_ORGANIZATION_IDS（* を含む）より優先する。
+   * 管理者の画面でもデモは本物にできないが、環境変数の * や、画面を通さずに入れた DB の値でも本物にしないため
+   */
+  denied?: ReadonlySet<string>
+}
 
-const NO_GRANTS: LiveGrants = new Set()
+const NO_GRANTS: LiveGrants = { allowed: new Set() }
 
 export type LlmPolicy<P> = {
   /** その組織で本物の AI を使うか */
@@ -25,6 +33,7 @@ export type LlmPolicy<P> = {
  * - LLM_MODE=live（全体のスイッチ）
  * - その組織が管理者の画面で本物にしてある（grants）、または LIVE_ORGANIZATION_IDS（カンマ区切り）にある。
  *   `*` ならすべての組織。環境変数は、DB が読めないときの予備と、移行のために残している
+ * - ただし、デモ組織（grants.denied）は、どちらにあっても fake
  *
  * 公開している本番では誰でもサインアップしてブランドを登録できるので、
  * 許可した組織だけが API の費用を発生させられるようにする。
@@ -54,7 +63,7 @@ export function isLiveOrganizationAllowed(env: Env): (organizationId: string) =>
 
 /**
  * スイッチ（LLM_MODE や SERP_MODE の値）が live で、かつ DB の許可（grants）か環境変数の許可の一覧にある組織だけ live。
- * スイッチがオフなら、DB で本物にしてあっても fake
+ * スイッチがオフなら、DB で本物にしてあっても fake。デモ組織（grants.denied）は、許可があっても fake
  */
 export function liveModeBySwitch(
   switchValue: string | undefined,
@@ -63,8 +72,10 @@ export function liveModeBySwitch(
 ): (organizationId: string) => LlmMode {
   if (switchValue !== 'live') return () => 'fake'
   const isAllowedByEnv = isLiveOrganizationAllowed(env)
-  return (organizationId) =>
-    grants.has(organizationId) || isAllowedByEnv(organizationId) ? 'live' : 'fake'
+  return (organizationId) => {
+    if (grants.denied?.has(organizationId)) return 'fake'
+    return grants.allowed.has(organizationId) || isAllowedByEnv(organizationId) ? 'live' : 'fake'
+  }
 }
 
 /**

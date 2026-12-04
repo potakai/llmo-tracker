@@ -21,6 +21,7 @@ export {
   EXTRACTION_SCHEMA_VERSION,
   type ExtractedMention,
   type ExtractInput,
+  type ExtractionLlmCall,
   type ExtractionResult,
   type Extractor,
 } from './extract/types'
@@ -35,12 +36,18 @@ export {
 } from './policy'
 export {
   estimateCostUsd,
+  extractionCostUsd,
   GEMINI_FREE_SEARCHES_PER_MONTH,
   hasFreeSearchTier,
   pricingModelName,
   typicalAnswerCostUsd,
+  typicalExtractionCostUsd,
 } from './pricing'
-export { describeProviderError } from './provider-error'
+export {
+  describeProviderError,
+  type ProviderErrorDetails,
+  providerErrorDetails,
+} from './provider-error'
 export {
   createFakeProvider,
   DEMO_MODEL_PREFIX,

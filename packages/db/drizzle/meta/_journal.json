@@ -71,6 +71,13 @@
       "when": 1796376774156,
       "tag": "0009_reflective_banshee",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796376920796,
+      "tag": "0010_cultured_lester",
+      "breakpoints": true
     }
   ]
 }

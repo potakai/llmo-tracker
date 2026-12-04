@@ -13,7 +13,7 @@ import {
   monthlySpendOf,
   tokyoMonthOf,
 } from '@llmo/runner'
-import { and, eq, gte, lte, sql } from 'drizzle-orm'
+import { and, eq, gte, lt, lte, sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { addDays, todayInTokyo } from '@/lib/stats'
 import { inOrganization } from './tenant'
@@ -79,8 +79,11 @@ async function hasStoppedForBudget(organizationId: string, now: Date): Promise<b
     .from(run)
     .where(
       and(
+        // 止まった日時（finishedAt）が日本時間の今月に入っているか。作った日時では決めない
+        // （月末に作って、月が変わってから上限で止まった run も、今月の案内に出す）
         eq(run.cancelReason, 'budget_exceeded'),
-        gte(run.createdAt, month.start),
+        gte(run.finishedAt, month.start),
+        lt(run.finishedAt, month.end),
         inOrganization(run.brandId, organizationId),
       ),
     )

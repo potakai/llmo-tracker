@@ -4,14 +4,14 @@ export {
   type ApiErrorKind,
   type ApiHealth,
   classifyApiError,
-  EXTERNAL_APIS,
-  type ExternalApi,
   getApiHealth,
   PERMANENT_API_ERRORS,
 } from './api-health'
 export {
   BUDGET_EXCEEDED_MESSAGE,
   type BudgetCheck,
+  type BudgetStopReason,
+  COST_UNKNOWN_MESSAGE,
   checkMonthlyBudget,
   isWithinBudget,
   type MonthlySpend,
@@ -30,6 +30,7 @@ export {
   executeRun,
   executeRunSlice,
   projectedRunCostUsd,
+  projectedTasksCostUsd,
   type RunLlm,
   RunNotFoundError,
   type RunSliceOptions,
@@ -37,6 +38,12 @@ export {
   type RunSummary,
   toCitations,
 } from './execute-run'
+export {
+  EXTERNAL_API_CALL_RETENTION_DAYS,
+  type ExternalApiCallResult,
+  pruneExternalApiCalls,
+  recordExternalApiCall,
+} from './external-api-calls'
 export { EMPTY_LIVE_GRANTS, type LiveGrantsByKind, loadLiveGrants } from './live-access'
 export {
   abandonRun,

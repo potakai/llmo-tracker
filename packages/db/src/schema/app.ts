@@ -61,11 +61,13 @@ export const runStatusEnum = pgEnum('run_status', [
 ])
 /**
  * run を取り消した理由。schedule_disabled = 配信する前に、ブランドの自動計測がオフになった、
- * budget_exceeded = 始める前に、組織の月の費用の上限を超える見込みになった（本物の AI を呼ばずに止めた）
+ * budget_exceeded = 本物の AI で聞き始める前に、組織の月の費用の上限を超える見込みになった（本物の AI を呼ばずに止めた）、
+ * cost_unknown = 上限を決めている組織で、料金表にないモデルを使おうとした（費用を見積もれないので、本物の AI を呼ばずに止めた）
  */
 export const runCancelReasonEnum = pgEnum('run_cancel_reason', [
   'schedule_disabled',
   'budget_exceeded',
+  'cost_unknown',
 ])
 export const resultStatusEnum = pgEnum('result_status', ['succeeded', 'failed'])
 export const sentimentEnum = pgEnum('sentiment', ['positive', 'neutral', 'negative'])
@@ -208,6 +210,11 @@ export const run = pgTable(
     finishedAt: timestamp({ withTimezone: true }),
     /** 取り消した理由（status = cancelled のときだけ入る） */
     cancelReason: runCancelReasonEnum(),
+    /**
+     * 本物の AI で聞き始める前に、月の費用の上限を確かめて通った時刻。
+     * フェイクで始まった run が途中で本物に切り替わったときも、これが空なら、その時点で上限を確かめる
+     */
+    liveBudgetCheckedAt: timestamp({ withTimezone: true }),
     totalCostUsd: numeric({ precision: 10, scale: 4, mode: 'number' }).notNull().default(0),
     createdAt: createdAt(),
   },
@@ -386,6 +393,8 @@ export const serpResult = pgTable(
     lastFetchErrorAt: timestamp({ withTimezone: true }),
     /** API が返した費用（USD） */
     costUsd: numeric({ precision: 10, scale: 6, mode: 'number' }),
+    /** AI による概要から名前を抜き出すのに、本物の AI（抽出器）に払った費用の見積もり（USD）。月の費用の AI の分に入れる */
+    extractionCostUsd: numeric({ precision: 10, scale: 6, mode: 'number' }),
     /** AI による概要が出たか（結果が出るまでは null） */
     aiOverviewPresent: boolean(),
     /**

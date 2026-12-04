@@ -2,6 +2,7 @@ import { analysis, type Db, mention, response, run } from '@llmo/db'
 import { EXTRACTION_SCHEMA_VERSION, type ExtractionResult, type Extractor } from '@llmo/llm'
 import { and, eq, isNull, lt, or } from 'drizzle-orm'
 import { DEFAULT_TIMEOUT_MS, runUntilDeadline } from './deadline'
+import { recordExtractionCall } from './external-api-calls'
 
 export type AnalyzeDeps = {
   db: Db
@@ -59,6 +60,8 @@ export async function analyzeRun(
         })),
         abortSignal: AbortSignal.timeout(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS),
       })
+      // 本物の AI で抽出したときだけ、外部 API の呼び出しとして記録する
+      await recordExtractionCall(db, brand.organizationId, result)
       await saveAnalysis(db, row.id, result)
     },
   )

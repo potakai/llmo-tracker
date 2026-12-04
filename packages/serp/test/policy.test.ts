@@ -27,10 +27,18 @@ describe('createSerpPolicy', () => {
   })
 
   it('管理者の画面で DataForSEO を本物にした組織は live。SERP_MODE が live でなければ fake', () => {
-    const grants = new Set([ORG_A])
+    const grants = { allowed: new Set([ORG_A]) }
     expect(createSerpPolicy({ SERP_MODE: 'live' }, grants).modeFor(ORG_A)).toBe('live')
     expect(createSerpPolicy({ SERP_MODE: 'live' }, grants).modeFor(ORG_B)).toBe('fake')
     expect(createSerpPolicy({ LLM_MODE: 'live' }, grants).modeFor(ORG_A)).toBe('fake')
+  })
+
+  it('デモ組織は、管理者の画面の許可・LIVE_ORGANIZATION_IDS（* を含む）があっても fake', () => {
+    const grants = { allowed: new Set([ORG_A]), denied: new Set([ORG_A]) }
+    expect(createSerpPolicy({ SERP_MODE: 'live' }, grants).modeFor(ORG_A)).toBe('fake')
+    const env = { SERP_MODE: 'live', LIVE_ORGANIZATION_IDS: '*' }
+    expect(createSerpPolicy(env, grants).modeFor(ORG_A)).toBe('fake')
+    expect(createSerpPolicy(env, grants).modeFor(ORG_B)).toBe('live')
   })
 
   it('live / fake それぞれ 1 回だけ作る', () => {

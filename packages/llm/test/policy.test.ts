@@ -27,7 +27,7 @@ describe('liveModeFor', () => {
 })
 
 describe('liveModeFor（管理者の画面の許可）', () => {
-  const grants = new Set([ORG_A])
+  const grants = { allowed: new Set([ORG_A]) }
 
   it('管理者の画面で本物にしてあれば、環境変数の一覧になくても live', () => {
     const modeFor = liveModeFor({ LLM_MODE: 'live' }, grants)
@@ -50,6 +50,29 @@ describe('liveModeFor（管理者の画面の許可）', () => {
     const policy = createLlmPolicy({ LLM_MODE: 'live' }, grants)
     expect(policy.modeFor(ORG_A)).toBe('live')
     expect(policy.llmFor(ORG_B).mode).toBe('fake')
+  })
+})
+
+describe('デモ組織は本物にしない（DB の許可・環境変数より優先）', () => {
+  const grants = { allowed: new Set([ORG_A, ORG_B]), denied: new Set([ORG_A]) }
+
+  it('管理者の画面で本物にしてあっても、デモ組織は fake', () => {
+    const modeFor = liveModeFor({ LLM_MODE: 'live' }, grants)
+    expect(modeFor(ORG_A)).toBe('fake')
+    expect(modeFor(ORG_B)).toBe('live')
+  })
+
+  it('LIVE_ORGANIZATION_IDS にあっても（* を含む）、デモ組織は fake', () => {
+    const denied = { allowed: new Set<string>(), denied: new Set([ORG_A]) }
+    expect(liveModeFor({ LLM_MODE: 'live', LIVE_ORGANIZATION_IDS: ORG_A }, denied)(ORG_A)).toBe(
+      'fake',
+    )
+    expect(liveModeFor({ LLM_MODE: 'live', LIVE_ORGANIZATION_IDS: '*' }, denied)(ORG_A)).toBe(
+      'fake',
+    )
+    expect(
+      createLlmPolicy({ LLM_MODE: 'live', LIVE_ORGANIZATION_IDS: '*' }, denied).llmFor(ORG_A).mode,
+    ).toBe('fake')
   })
 })
 

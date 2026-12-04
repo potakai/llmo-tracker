@@ -3,6 +3,7 @@ import {
   createDailyRuns,
   dbNow,
   executeRunSlice,
+  pruneExternalApiCalls,
   RunNotFoundError,
   recoverStaleRuns,
   tokyoDate,
@@ -113,6 +114,19 @@ export const recoverStaleRunsFunction = inngest.createFunction(
   },
 )
 
+/**
+ * 外部 API の呼び出しの記録（external_api_call）の古い行を消す（毎日）。管理者の画面は直近 24 時間しか見ないので、
+ * EXTERNAL_API_CALL_RETENTION_DAYS（30 日）より古い行は要らない
+ */
+export const pruneExternalApiCallsFunction = inngest.createFunction(
+  { id: 'prune-external-api-calls', triggers: [{ cron: 'TZ=Asia/Tokyo 0 4 * * *' }] },
+  async ({ step, logger }) => {
+    const deleted = await step.run('prune-external-api-calls', () => pruneExternalApiCalls(db))
+    logger.info('古い外部 API の呼び出しの記録を消しました', { deleted })
+    return { deleted }
+  },
+)
+
 export const functions = [
   executeRunFunction,
   dailyRunsFunction,
@@ -122,4 +136,5 @@ export const functions = [
   executeSiteAuditFunction,
   siteAuditWeeklyFunction,
   recoverStaleSiteAuditsFunction,
+  pruneExternalApiCallsFunction,
 ]

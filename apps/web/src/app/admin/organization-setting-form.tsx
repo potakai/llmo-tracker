@@ -74,8 +74,13 @@ export function OrganizationSettingForm({
           defaultValue={setting.monthlyBudgetUsd ?? ''}
           placeholder="上限なし"
           className="field w-32"
+          aria-describedby={`budget-note-${organizationId}`}
         />
       </label>
+      {/* 同じ組織の計測が同時に始まると、互いの見込みを数えずに確かめるため（今回は直さない、既知の制限） */}
+      <p id={`budget-note-${organizationId}`} className="text-xs text-ink-soft">
+        同時に始まった計測の分だけ、上限を少し超えることがあります
+      </p>
       <div className="flex items-center gap-3">
         <button type="submit" className="btn-primary" disabled={pending}>
           保存

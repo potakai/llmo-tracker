@@ -87,7 +87,34 @@ describe('getBudgetNotice（月の費用の上限の案内）', () => {
       scheduledFor: '2026-12-02',
       status: 'cancelled',
       cancelReason: 'budget_exceeded',
+      finishedAt: new Date(),
     })
     expect(await getBudgetNotice(ids.organizationId)).toEqual({ budgetUsd: 10, spentUsd: 0 })
+  })
+
+  it('上限のために止めた run は、止まった日時（finishedAt）が日本時間の今月に入っているかで判定する', async () => {
+    const ids = await seed()
+    await db
+      .insert(organizationSetting)
+      .values({ organizationId: ids.organizationId, monthlyBudgetUsd: 10 })
+    // 日本時間の 2026 年 12 月 15 日
+    const now = new Date('2026-12-15T03:00:00Z')
+    const stopped = (createdAt: Date, finishedAt: Date) =>
+      db.insert(run).values({
+        brandId: ids.brandId,
+        trigger: 'manual',
+        status: 'cancelled',
+        cancelReason: 'budget_exceeded',
+        createdAt,
+        finishedAt,
+      })
+
+    // 先月（日本時間の 11 月 30 日）に止まった run は、今月の案内に出さない
+    await stopped(new Date('2026-11-29T00:00:00Z'), new Date('2026-11-30T14:59:00Z'))
+    expect(await getBudgetNotice(ids.organizationId, now)).toBeNull()
+
+    // 先月に作って、今月（日本時間の 12 月 1 日 0 時 1 分）に止まった run は出す
+    await stopped(new Date('2026-11-30T14:00:00Z'), new Date('2026-11-30T15:01:00Z'))
+    expect(await getBudgetNotice(ids.organizationId, now)).toEqual({ budgetUsd: 10, spentUsd: 0 })
   })
 })

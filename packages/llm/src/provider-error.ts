@@ -11,15 +11,37 @@ const MAX_MESSAGE_LENGTH = 1000
  * リトライを使い切ったエラー（RetryError）は、最後のエラーを見る
  */
 export function describeProviderError(error: unknown): string {
+  return providerErrorDetails(error).message
+}
+
+/** AI の呼び出しの失敗の中身。外部 API の呼び出しの記録（external_api_call）に、ステータスとコードを分けて残す */
+export type ProviderErrorDetails = {
+  /** HTTP のステータス。API のエラーでなければ（タイムアウト・通信のエラーなど）null */
+  httpStatus: number | null
+  /** API のエラーコード（OpenAI の insufficient_quota、Gemini の PERMISSION_DENIED など）。取れなければ null */
+  errorCode: string | null
+  /** 保存する文言（describeProviderError と同じ） */
+  message: string
+}
+
+/** AI の呼び出しの失敗から、HTTP のステータス・API のエラーコード・保存する文言を取り出す */
+export function providerErrorDetails(error: unknown): ProviderErrorDetails {
   const last = RetryError.isInstance(error) ? error.lastError : error
   if (APICallError.isInstance(last)) {
-    const code = apiErrorCode(last.data) ?? apiErrorCode(parseJson(last.responseBody))
-    const prefix = [last.statusCode ? `HTTP ${last.statusCode}` : null, code]
-      .filter(Boolean)
-      .join(' ')
-    return truncate(prefix ? `${prefix}: ${last.message}` : last.message)
+    const errorCode = apiErrorCode(last.data) ?? apiErrorCode(parseJson(last.responseBody))
+    const httpStatus = last.statusCode ?? null
+    const prefix = [httpStatus ? `HTTP ${httpStatus}` : null, errorCode].filter(Boolean).join(' ')
+    return {
+      httpStatus,
+      errorCode,
+      message: truncate(prefix ? `${prefix}: ${last.message}` : last.message),
+    }
   }
-  return truncate(error instanceof Error ? error.message : String(error))
+  return {
+    httpStatus: null,
+    errorCode: null,
+    message: truncate(error instanceof Error ? error.message : String(error)),
+  }
 }
 
 /**

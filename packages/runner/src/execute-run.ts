@@ -10,7 +10,6 @@ import {
 import {
   type AskResult,
   DEMO_MODEL_PREFIX,
-  describeProviderError,
   type Extractor,
   estimateCostUsd,
   FAKE_MODEL_PREFIX,
@@ -18,13 +17,15 @@ import {
   type LlmMode,
   type ProviderId,
   type Providers,
+  providerErrorDetails,
   typicalAnswerCostUsd,
 } from '@llmo/llm'
 import { and, eq, gte, inArray, isNull, notLike, or, sql } from 'drizzle-orm'
 import { analyzeRun } from './analyze'
-import { checkMonthlyBudget } from './budget'
+import { type BudgetStopReason, checkMonthlyBudget } from './budget'
 import { cancelScheduledRunsOfDisabledBrands } from './cancel-run'
 import { DEFAULT_TIMEOUT_MS, runUntilDeadline } from './deadline'
+import { recordExternalApiCall } from './external-api-calls'
 import { hostOf, isSameSite } from './site'
 
 // DB の provider enum と LLM 側の ProviderId がずれたらここで型エラーになる
@@ -41,8 +42,8 @@ export type RunLlm = {
   /** 回答から言及を取り出す（LLM またはルールベース） */
   extractor: Extractor
   /**
-   * 本物の AI か。live なら、run を始める前に組織の月の費用の上限を確かめる（fake は費用がかからないので確かめない）。
-   * 省略すると fake として扱う（テストでプロバイダーを直接渡すとき）
+   * 本物の AI か。live なら、本物で聞き始める前に組織の月の費用の上限を確かめ、呼び出しの結果を記録する
+   * （fake は費用がかからないので、どちらもしない）。省略すると fake として扱う（テストでプロバイダーを直接渡すとき）
    */
   mode?: LlmMode
 }
@@ -152,17 +153,23 @@ export async function executeRunSlice(
   const { providers, extractor, mode } =
     'llmFor' in deps ? deps.llmFor(target.brand.organizationId) : deps
 
-  // 始める前（queued のとき）だけ、月の費用の上限を確かめる。始めた run は、途中で上限を超えても最後までやる
-  // （始める前にその run の見込みを足して確かめているので、超えるのは見込みとの差の分だけ）
-  if (target.status === 'queued' && mode === 'live') {
-    const projectedUsd = projectedRunCostUsd(target.brand, providers)
+  // 本物で聞き始める前に、月の費用の上限を確かめる（run ごとに 1 回）。始める前（queued）だけでなく、
+  // フェイクで始まった run が途中で本物に切り替わったときも、その時点で確かめる（liveBudgetCheckedAt が空なら）。
+  // 一度確かめて通った run は、途中で上限を超えても最後までやる（確かめたときに、残りの見込みを足しているため）
+  if (mode === 'live' && target.liveBudgetCheckedAt === null) {
+    const remaining = await pendingTasks(db, runId, target.brand, options.retryFailedBefore)
     const budget = await checkMonthlyBudget(db, {
       organizationId: target.brand.organizationId,
-      projectedUsd,
+      projectedUsd: projectedTasksCostUsd(remaining, providers),
     })
-    if (!budget.allowed && (await cancelForBudget(db, runId))) {
-      return { done: true, summary: await summarizeFinished(db, runId, 'cancelled') }
+    if (!budget.allowed) {
+      if (await cancelForBudget(db, runId, budget.reason)) {
+        return { done: true, summary: await summarizeFinished(db, runId, 'cancelled') }
+      }
+      // 確かめている間に終わった・取り消されたなど。読み直す
+      return executeRunSlice(deps, runId, options)
     }
+    await markLiveBudgetChecked(db, runId)
   }
 
   if (!(await startRun(db, runId))) {
@@ -180,17 +187,34 @@ export async function executeRunSlice(
   const tasks = await pendingTasks(db, runId, brand, options.retryFailedBefore)
   const hints = { names: [brand.name, ...brand.competitors.map((c) => c.name)] }
   const concurrency = deps.concurrency ?? DEFAULT_CONCURRENCY
+  const organizationId = brand.organizationId
   const asked = await runUntilDeadline(tasks, { concurrency, deadline }, async (task) => {
+    let result: AskResult
     try {
-      const result = await providers[task.provider].ask({
+      result = await providers[task.provider].ask({
         prompt: task.promptText,
         abortSignal: AbortSignal.timeout(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS),
         fakeHints: hints,
       })
-      await saveSuccess(db, runId, task, result, brand.domain)
     } catch (error) {
-      await saveFailure(db, runId, task, providers[task.provider].model, error)
+      const failure = providerErrorDetails(error)
+      if (mode === 'live') {
+        await recordExternalApiCall(db, {
+          api: task.provider,
+          organizationId,
+          succeeded: false,
+          httpStatus: failure.httpStatus,
+          errorCode: failure.errorCode,
+          error: failure.message,
+        })
+      }
+      await saveFailure(db, runId, task, providers[task.provider].model, failure.message)
+      return
     }
+    if (mode === 'live') {
+      await recordExternalApiCall(db, { api: task.provider, organizationId, succeeded: true })
+    }
+    await saveSuccess(db, runId, task, result, brand.domain)
   })
   if (asked < tasks.length) return { done: false }
   // この回で質問を進めて締め切りを過ぎていたら、抽出は次の回に回す（最低 1 件の進捗は質問で済んでいる）
@@ -354,9 +378,8 @@ async function countSearchesThisMonth(
   return row?.searches ?? 0
 }
 
-async function saveFailure(db: Db, runId: string, task: Task, model: string, error: unknown) {
-  // HTTP のステータスと API のエラーコードを残す（管理者の画面で、残高切れ・認証の失敗を見分けるため）
-  const message = describeProviderError(error)
+/** 失敗した回答を保存する。message は describeProviderError の文言（HTTP のステータスと API のエラーコードが頭に付く） */
+async function saveFailure(db: Db, runId: string, task: Task, model: string, message: string) {
   const values = {
     runId,
     promptId: task.promptId,
@@ -444,35 +467,77 @@ export async function startRun(db: Db, runId: string): Promise<boolean> {
 }
 
 /**
+ * 1 回答あたりの、本物の AI の費用の目安（USD）。目安は検索の無料枠を使い切ったあとの額（少なく見積もらない）。
+ * 料金表にないモデルは null
+ */
+function perAnswerCostUsd(provider: ProviderId, providers: Providers, at: Date): number | null {
+  return typicalAnswerCostUsd({
+    provider,
+    model: providers[provider].model,
+    at,
+    beyondFreeSearches: true,
+  })
+}
+
+/**
+ * これから聞く回答の、本物の AI の費用の見込み（USD）。回答ごとの目安の合計。
+ * 料金表にないモデルの回答が 1 つでもあれば null（見込みを出せない。上限を決めている組織では止める）
+ */
+export function projectedTasksCostUsd(
+  tasks: readonly { provider: ProviderId }[],
+  providers: Providers,
+  at: Date = new Date(),
+): number | null {
+  let total = 0
+  for (const task of tasks) {
+    const cost = perAnswerCostUsd(task.provider, providers, at)
+    if (cost === null) return null
+    total += cost
+  }
+  return total
+}
+
+/**
  * run 1 回分の、本物の AI の費用の見込み（USD）。質問 × AI × 聞く回数 × 1 回答あたりの目安。
- * 目安は検索の無料枠を使い切ったあとの額（少なく見積もらない）。料金表にないモデルは 0 として足す
- * （見込みが出せないことで計測を止めない。実際の費用は回答ごとに保存され、次の run の判定に入る）
+ * 料金表にないモデルがあれば null（「今すぐ計測」を押した時点の確かめに使う）
  */
 export function projectedRunCostUsd(
   brand: BrandForTasks,
   providers: Providers,
   at: Date = new Date(),
-): number {
-  const perPromptSample = brand.providers.reduce((sum, provider) => {
-    const perAnswer = typicalAnswerCostUsd({
-      provider,
-      model: providers[provider].model,
-      at,
-      beyondFreeSearches: true,
-    })
-    return sum + (perAnswer ?? 0)
-  }, 0)
+): number | null {
+  const tasks = brand.providers.map((provider) => ({ provider }))
+  const perPromptSample = projectedTasksCostUsd(tasks, providers, at)
+  if (perPromptSample === null) return null
   return brand.prompts.length * brand.samplesPerPrompt * perPromptSample
 }
 
-/** 月の費用の上限を超える見込みなので、queued の run を始めずに取り消す。取り消せたら true */
-async function cancelForBudget(db: Db, runId: string): Promise<boolean> {
+/**
+ * 月の費用の上限のために、本物で聞き始める前の run を取り消す。取り消せたら true。
+ * queued の run と、フェイクで始まって本物に切り替わった running の run（上限をまだ確かめていないもの）が対象。
+ * 取り消した run の、それまでの回答は残す
+ */
+async function cancelForBudget(db: Db, runId: string, reason: BudgetStopReason): Promise<boolean> {
   const cancelled = await db
     .update(runTable)
-    .set({ status: 'cancelled', cancelReason: 'budget_exceeded', finishedAt: new Date() })
-    .where(and(eq(runTable.id, runId), eq(runTable.status, 'queued')))
+    .set({ status: 'cancelled', cancelReason: reason, finishedAt: new Date() })
+    .where(
+      and(
+        eq(runTable.id, runId),
+        inArray(runTable.status, ['queued', 'running']),
+        isNull(runTable.liveBudgetCheckedAt),
+      ),
+    )
     .returning({ id: runTable.id })
   return cancelled.length > 0
+}
+
+/** 本物で聞き始める前に、上限を確かめて通ったことを残す（その run では、もう確かめない） */
+async function markLiveBudgetChecked(db: Db, runId: string): Promise<void> {
+  await db
+    .update(runTable)
+    .set({ liveBudgetCheckedAt: new Date() })
+    .where(and(eq(runTable.id, runId), isNull(runTable.liveBudgetCheckedAt)))
 }
 
 /** 終わっている run の集計。取り消した run は、回答の数から決めずに cancelled のまま返す */

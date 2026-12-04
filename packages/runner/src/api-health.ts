@@ -1,55 +1,53 @@
-import { type Db, response, serpResult } from '@llmo/db'
-import { DEMO_MODEL_PREFIX, FAKE_MODEL_PREFIX } from '@llmo/llm'
-import { and, desc, eq, gte, isNotNull, like, notLike, or, type SQL, sql } from 'drizzle-orm'
-import { SERP_API_ERROR_PREFIXES } from './serp-tasks'
-
-/** 状態を見る外部の API。増やすとき（GA4・Search Console など）は、ここと判定の一覧・集計を足す */
-export const EXTERNAL_APIS = ['openai', 'gemini', 'dataforseo'] as const
-export type ExternalApi = (typeof EXTERNAL_APIS)[number]
+import { type Db, EXTERNAL_APIS, type ExternalApi, externalApiCall } from '@llmo/db'
+import { and, desc, eq, gte, lte, sql } from 'drizzle-orm'
 
 /** permanent = 待っても直らない（残高切れ・認証の失敗など。人が直すまで続く）、transient = 一時的（待てば直りうる） */
 export type ApiErrorKind = 'permanent' | 'transient'
 
 /** HTTP のステータスで、待っても直らないもの（認証の失敗・支払いが必要・アクセスの拒否） */
-const PERMANENT_HTTP_STATUS = /\bHTTP (401|402|403)\b/
+const PERMANENT_HTTP_STATUSES = [401, 402, 403] as const
 
 /**
- * 待っても直らないエラーの判定の一覧（保存したエラーの文言に当てる）。判定はここだけで決める。
- * - OpenAI・Gemini：保存する文言の頭に「HTTP <ステータス> <コード>:」を付けている（packages/llm の describeProviderError）
- * - DataForSEO：保存する文言の後ろに「（コード <status_code>）」を付けている（serp-tasks の errorMessage）。
- *   コードは https://docs.dataforseo.com/v3/appendix/errors/ の、認証・残高・アカウントの停止・アクセスの拒否
+ * 待っても直らないエラーの判定の一覧（呼び出しの記録の HTTP のステータスと API のエラーコードに当てる）。判定はここだけで決める。
+ * - OpenAI：エラーの本文の error.code（insufficient_quota など）
+ * - Gemini：エラーの本文の error.status（PERMISSION_DENIED など）
+ * - DataForSEO：status_code。https://docs.dataforseo.com/v3/appendix/errors/ の、認証・残高・アカウントの停止・アクセスの拒否
  *   （40100 認証、40104 アカウントの確認、40200 支払い、40201 停止、40203 費用の上限、40204 契約、
  *   40207 IP の許可、40208 地域、40210 残高不足）。レート制限（40202・40209 など）は一時的として扱う
  */
-export const PERMANENT_API_ERRORS: Record<ExternalApi, readonly RegExp[]> = {
-  openai: [
-    PERMANENT_HTTP_STATUS,
-    /\binsufficient_quota\b/,
-    /\binvalid_api_key\b/,
-    /\baccount_deactivated\b/,
-  ],
-  gemini: [
-    PERMANENT_HTTP_STATUS,
-    /\bPERMISSION_DENIED\b/,
-    /\bUNAUTHENTICATED\b/,
-    /\bAPI_KEY_INVALID\b/,
-  ],
-  dataforseo: [
-    PERMANENT_HTTP_STATUS,
-    /コード (40100|40104|40200|40201|40203|40204|40207|40208|40210)\b/,
-  ],
+export const PERMANENT_API_ERRORS: Record<
+  ExternalApi,
+  { httpStatuses: readonly number[]; errorCodes: readonly string[] }
+> = {
+  openai: {
+    httpStatuses: PERMANENT_HTTP_STATUSES,
+    errorCodes: ['insufficient_quota', 'invalid_api_key', 'account_deactivated'],
+  },
+  gemini: {
+    httpStatuses: PERMANENT_HTTP_STATUSES,
+    errorCodes: ['PERMISSION_DENIED', 'UNAUTHENTICATED', 'API_KEY_INVALID'],
+  },
+  dataforseo: {
+    httpStatuses: PERMANENT_HTTP_STATUSES,
+    errorCodes: ['40100', '40104', '40200', '40201', '40203', '40204', '40207', '40208', '40210'],
+  },
 }
 
-/** 保存したエラーの文言から、待っても直らないエラーか一時的なエラーかを決める */
-export function classifyApiError(api: ExternalApi, message: string): ApiErrorKind {
-  return PERMANENT_API_ERRORS[api].some((pattern) => pattern.test(message))
-    ? 'permanent'
-    : 'transient'
+/** 呼び出しの記録の HTTP のステータスとエラーコードから、待っても直らないエラーか一時的なエラーかを決める */
+export function classifyApiError(
+  api: ExternalApi,
+  failure: { httpStatus: number | null; errorCode: string | null },
+): ApiErrorKind {
+  const permanent = PERMANENT_API_ERRORS[api]
+  const isPermanent =
+    (failure.httpStatus !== null && permanent.httpStatuses.includes(failure.httpStatus)) ||
+    (failure.errorCode !== null && permanent.errorCodes.includes(failure.errorCode))
+  return isPermanent ? 'permanent' : 'transient'
 }
 
 export type ApiHealth = {
   api: ExternalApi
-  /** 期間中に本物の API を呼んだ数（AI は回答の数、DataForSEO は頼んだ・取りに行った検索の数） */
+  /** 期間中に本物の API を呼んだ数（AI は回答と抽出、DataForSEO は頼んだ・取りに行った数） */
   total: number
   errors: number
   /** errors / total。呼んでいなければ null */
@@ -62,100 +60,58 @@ export type ApiHealth = {
 /** 集計の期間（直近 24 時間） */
 export const API_HEALTH_WINDOW_HOURS = 24
 
-/** エラーの文言を何件まで読んで、待っても直らないエラーを数えるか（多すぎるときは新しいものから） */
-const MAX_ERROR_ROWS = 500
+/** 期間中の失敗を何件まで読んで、待っても直らないエラーを数えるか（多すぎるときは新しいものから） */
+const MAX_FAILURE_ROWS = 5000
 
 /**
  * 外部の API ごとの、直近 24 時間の状態：呼んだ数・エラーの数と割合・待っても直らないエラーの数・最後のエラー。
- * 本物の API の呼び出しだけを数える（フェイク・デモの回答、フェイクの検索は除く）。アプリ全体（組織で絞らない）
+ * 本物の API を呼ぶたびに足していく記録（external_api_call）から出す。回答・検索の行はリトライで上書きされるが、
+ * この記録は書き換えないので、失敗が消えない。アプリ全体（組織で絞らない）
  */
 export async function getApiHealth(db: Db, now: Date = new Date()): Promise<ApiHealth[]> {
   const since = new Date(now.getTime() - API_HEALTH_WINDOW_HOURS * 3_600_000)
-  return Promise.all([
-    llmHealth(db, 'openai', since),
-    llmHealth(db, 'gemini', since),
-    dataForSeoHealth(db, since),
+  const inWindow = and(gte(externalApiCall.calledAt, since), lte(externalApiCall.calledAt, now))
+  const [counts, failures] = await Promise.all([
+    db
+      .select({
+        api: externalApiCall.api,
+        total: sql<number>`count(*)::int`,
+        errors: sql<number>`count(*) filter (where not ${externalApiCall.succeeded})::int`,
+      })
+      .from(externalApiCall)
+      .where(inWindow)
+      .groupBy(externalApiCall.api),
+    db
+      .select({
+        api: externalApiCall.api,
+        at: externalApiCall.calledAt,
+        message: externalApiCall.error,
+        httpStatus: externalApiCall.httpStatus,
+        errorCode: externalApiCall.errorCode,
+      })
+      .from(externalApiCall)
+      .where(and(inWindow, eq(externalApiCall.succeeded, false)))
+      .orderBy(desc(externalApiCall.calledAt))
+      .limit(MAX_FAILURE_ROWS),
   ])
-}
 
-async function llmHealth(db: Db, api: 'openai' | 'gemini', since: Date): Promise<ApiHealth> {
-  const where = and(
-    eq(response.provider, api),
-    gte(response.createdAt, since),
-    notLike(response.model, `${FAKE_MODEL_PREFIX}%`),
-    notLike(response.model, `${DEMO_MODEL_PREFIX}%`),
-  )
-  const [counts] = await db
-    .select({
-      total: sql<number>`count(*)::int`,
-      errors: sql<number>`count(*) filter (where ${response.status} = 'failed')::int`,
-    })
-    .from(response)
-    .where(where)
-  const failures = await db
-    .select({ at: response.createdAt, message: response.error })
-    .from(response)
-    .where(and(where, eq(response.status, 'failed')))
-    .orderBy(desc(response.createdAt))
-    .limit(MAX_ERROR_ROWS)
-  return toHealth(api, counts, failures)
-}
-
-/**
- * DataForSEO：本物の行のうち、期間中に更新されたもの。エラーは、呼び出しが失敗して終わった行
- * （error が SERP_API_ERROR_PREFIXES で始まる）と、取りに行って障害で失敗したままの行（last_fetch_error）。
- * 許可がない・上限に達した・期限切れなど、API を呼ばずに終わらせた行は数えない
- */
-async function dataForSeoHealth(db: Db, since: Date): Promise<ApiHealth> {
-  const isApiFailure = or(
-    ...SERP_API_ERROR_PREFIXES.map((prefix) =>
-      and(eq(serpResult.status, 'failed'), like(serpResult.error, `${prefix}%`)),
-    ),
-  ) as SQL
-  const hasFetchError = and(eq(serpResult.status, 'pending'), isNotNull(serpResult.lastFetchError))
-  const isError = or(isApiFailure, hasFetchError) as SQL
-  // API を呼んだ行：頼めた（task ID がある）、または呼び出しが失敗した
-  const isCalled = or(isNotNull(serpResult.taskId), isApiFailure) as SQL
-  const where = and(eq(serpResult.mode, 'live'), gte(serpResult.updatedAt, since))
-
-  const [counts] = await db
-    .select({
-      total: sql<number>`count(*) filter (where ${isCalled})::int`,
-      errors: sql<number>`count(*) filter (where ${isError})::int`,
-    })
-    .from(serpResult)
-    .where(where)
-  const failures = await db
-    .select({
-      at: sql<Date>`coalesce(${serpResult.lastFetchErrorAt}, ${serpResult.updatedAt})`.mapWith(
-        (value: string | Date) => new Date(value),
-      ),
-      message: sql<string>`coalesce(${serpResult.error}, ${serpResult.lastFetchError})`,
-    })
-    .from(serpResult)
-    .where(and(where, isError))
-    .orderBy(desc(serpResult.updatedAt))
-    .limit(MAX_ERROR_ROWS)
-  return toHealth('dataforseo', counts, failures)
-}
-
-function toHealth(
-  api: ExternalApi,
-  counts: { total: number; errors: number } | undefined,
-  failures: readonly { at: Date; message: string | null }[],
-): ApiHealth {
-  const total = counts?.total ?? 0
-  const errors = counts?.errors ?? 0
-  const kinds = failures.map((f) => classifyApiError(api, f.message ?? ''))
-  const latest = failures[0]
-  return {
-    api,
-    total,
-    errors,
-    errorRate: total === 0 ? null : errors / total,
-    permanentErrors: kinds.filter((kind) => kind === 'permanent').length,
-    lastError: latest
-      ? { at: latest.at, message: latest.message ?? '', kind: kinds[0] ?? 'transient' }
-      : null,
-  }
+  return EXTERNAL_APIS.map((api) => {
+    const count = counts.find((c) => c.api === api)
+    const total = count?.total ?? 0
+    const errors = count?.errors ?? 0
+    const classified = failures
+      .filter((f) => f.api === api)
+      .map((f) => ({ ...f, kind: classifyApiError(api, f) }))
+    const latest = classified[0]
+    return {
+      api,
+      total,
+      errors,
+      errorRate: total === 0 ? null : errors / total,
+      permanentErrors: classified.filter((f) => f.kind === 'permanent').length,
+      lastError: latest
+        ? { at: latest.at, message: latest.message ?? '', kind: latest.kind }
+        : null,
+    }
+  })
 }

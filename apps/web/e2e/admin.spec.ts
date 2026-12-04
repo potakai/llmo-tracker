@@ -14,7 +14,11 @@ test.describe('管理者', () => {
 
     const client = page.getByRole('form', { name: `${E2E_CLIENT_ORGANIZATION.name} の設定` })
     await client.getByLabel('本物の AI（ChatGPT／Gemini）').check()
-    await client.getByLabel(/月の費用の上限/).fill('30')
+    const budget = client.getByLabel(/月の費用の上限/)
+    await expect(budget).toHaveAccessibleDescription(
+      '同時に始まった計測の分だけ、上限を少し超えることがあります',
+    )
+    await budget.fill('30')
     await client.getByRole('button', { name: '保存' }).click()
     await expect(client.getByRole('status')).toHaveText('保存しました')
 

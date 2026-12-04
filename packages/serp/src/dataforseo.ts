@@ -68,7 +68,12 @@ export function createDataForSeoProvider(options: DataForSeoOptions): SerpProvid
       headers: { authorization, 'content-type': 'application/json' },
     })
     if (!res.ok) {
-      throw new SerpApiError(`DataForSEO が HTTP ${res.status} を返しました`, null, 'request')
+      throw new SerpApiError(
+        `DataForSEO が HTTP ${res.status} を返しました`,
+        null,
+        'request',
+        res.status,
+      )
     }
     const parsed = envelopeSchema.safeParse(await readJson(res))
     if (!parsed.success) {

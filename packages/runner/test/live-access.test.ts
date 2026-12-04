@@ -1,4 +1,4 @@
-import { organizationSetting, response, run, serpResult, siteAudit } from '@llmo/db'
+import { organization, organizationSetting, response, run, serpResult, siteAudit } from '@llmo/db'
 import { createLlmPolicyWith, type Providers } from '@llmo/llm'
 import { createFakeSerpProvider, createSerpPolicyWith, type SerpProvider } from '@llmo/serp'
 import { createSitePolicyWith, type FetchedResource, type SiteFetcher } from '@llmo/site'
@@ -38,14 +38,47 @@ describe('loadLiveGrants（管理者の画面の許可を読む）', () => {
     await setLive(b.brand.organizationId, { serpLive: true })
 
     const all = await loadLiveGrants(db)
-    expect(all.llm.has(a.brand.organizationId)).toBe(true)
-    expect(all.serp.has(a.brand.organizationId)).toBe(false)
-    expect(all.site.has(a.brand.organizationId)).toBe(true)
-    expect(all.serp.has(b.brand.organizationId)).toBe(true)
+    expect(all.llm.allowed.has(a.brand.organizationId)).toBe(true)
+    expect(all.serp.allowed.has(a.brand.organizationId)).toBe(false)
+    expect(all.site.allowed.has(a.brand.organizationId)).toBe(true)
+    expect(all.serp.allowed.has(b.brand.organizationId)).toBe(true)
 
     const onlyB = await loadLiveGrants(db, b.brand.organizationId)
-    expect(onlyB.llm.has(a.brand.organizationId)).toBe(false)
-    expect(onlyB.serp.has(b.brand.organizationId)).toBe(true)
+    expect(onlyB.llm.allowed.has(a.brand.organizationId)).toBe(false)
+    expect(onlyB.serp.allowed.has(b.brand.organizationId)).toBe(true)
+  })
+
+  it('デモ組織は、DB で本物にしてあっても、LIVE_ORGANIZATION_IDS が * でも、3 種類とも本物にしない', async () => {
+    const demo = await seedBrand()
+    const organizationId = demo.brand.organizationId
+    await db
+      .update(organization)
+      .set({ metadata: JSON.stringify({ demo: true }) })
+      .where(eq(organization.id, organizationId))
+    await setLive(organizationId, { llmLive: true, serpLive: true, siteLive: true })
+    const env = { ...LIVE_ENV, LIVE_ORGANIZATION_IDS: '*' }
+
+    for (const grants of [await loadLiveGrants(db), await loadLiveGrants(db, organizationId)]) {
+      expect(
+        createLlmPolicyWith(env, () => ({ providers: {}, extractor }), grants.llm).modeFor(
+          organizationId,
+        ),
+      ).toBe('fake')
+      expect(
+        createSerpPolicyWith(env, () => createFakeSerpProvider(), grants.serp).modeFor(
+          organizationId,
+        ),
+      ).toBe('fake')
+      expect(
+        createSitePolicyWith(
+          env,
+          () => {
+            throw new Error('作らない')
+          },
+          grants.site,
+        ).modeFor(organizationId),
+      ).toBe('fake')
+    }
   })
 })
 

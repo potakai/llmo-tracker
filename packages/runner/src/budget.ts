@@ -14,6 +14,10 @@ import { tokyoDate } from './daily'
 /** 費用の上限で止めたときの理由（run の取り消しの理由・Google の検索の行の error に残す） */
 export const BUDGET_EXCEEDED_MESSAGE = '月の費用の上限に達したため、今日の計測をしませんでした'
 
+/** 上限を決めている組織で、料金表にないモデルのために止めたときの理由 */
+export const COST_UNKNOWN_MESSAGE =
+  '料金表にないモデルのため、月の費用の上限を確かめられず、計測をしませんでした'
+
 const TOKYO_OFFSET = '+09:00'
 
 /** 日本時間の月の範囲。start 以上 end 未満。firstDate・lastDate は日本時間の日付（serp_result.searched_on と比べる） */
@@ -47,7 +51,9 @@ const ZERO_SPEND: MonthlySpend = { llmUsd: 0, serpUsd: 0, totalUsd: 0 }
 
 /**
  * 組織ごとの、その月（日本時間）の費用。
- * - AI：本物の回答の response.cost_usd（フェイク・デモの回答は費用がかからないので除く）。月は回答を保存した時刻で決める
+ * - AI：本物の回答の response.cost_usd（フェイク・デモの回答は費用がかからないので除く）。月は回答を保存した時刻で決める。
+ *   Google の AI による概要を本物の AI で抜き出した費用（serp_result.extraction_cost_usd）も、AI の分に入れる。
+ *   こちらの月は検索した日で決める（検索の行がフェイクでも、抽出が本物なら費用がかかる）
  * - DataForSEO：本物の行の serp_result.cost_usd。月は検索した日（日本時間の日付）で決める
  * organizationIds を省略すると、すべての組織
  */
@@ -83,14 +89,14 @@ export async function monthlySpendByOrganization(
     db
       .select({
         organizationId: brandTable.organizationId,
-        usd: sql<string>`coalesce(sum(${serpResult.costUsd}), 0)`,
+        usd: sql<string>`coalesce(sum(${serpResult.costUsd}) filter (where ${serpResult.mode} = 'live'), 0)`,
+        extractionUsd: sql<string>`coalesce(sum(${serpResult.extractionCostUsd}), 0)`,
       })
       .from(serpResult)
       .innerJoin(promptTable, eq(promptTable.id, serpResult.promptId))
       .innerJoin(brandTable, eq(brandTable.id, promptTable.brandId))
       .where(
         and(
-          eq(serpResult.mode, 'live'),
           gte(serpResult.searchedOn, month.firstDate),
           lte(serpResult.searchedOn, month.lastDate),
           inOrgs(brandTable.organizationId),
@@ -106,7 +112,10 @@ export async function monthlySpendByOrganization(
     result.set(organizationId, { ...next, totalUsd: next.llmUsd + next.serpUsd })
   }
   for (const row of llmRows) add(row.organizationId, 'llmUsd', Number(row.usd))
-  for (const row of serpRows) add(row.organizationId, 'serpUsd', Number(row.usd))
+  for (const row of serpRows) {
+    add(row.organizationId, 'serpUsd', Number(row.usd))
+    add(row.organizationId, 'llmUsd', Number(row.extractionUsd))
+  }
   return result
 }
 
@@ -130,29 +139,33 @@ export async function monthlyBudgetOf(db: Db, organizationId: string): Promise<n
   return row?.budget ?? null
 }
 
-export type BudgetCheck = {
-  /** 本物で動かしてよいか。上限がない、または 今月の費用 ＋ 見込み が上限以下なら true */
-  allowed: boolean
-  budgetUsd: number | null
-  spentUsd: number
-}
+/** 止める理由。budget_exceeded = 上限を超える見込み、cost_unknown = 料金表にないモデルで、見込みを出せない */
+export type BudgetStopReason = 'budget_exceeded' | 'cost_unknown'
+
+export type BudgetCheck =
+  | { allowed: true; budgetUsd: number | null; spentUsd: number }
+  | { allowed: false; reason: BudgetStopReason; budgetUsd: number; spentUsd: number }
 
 /**
  * これから本物で使う見込みの額（projectedUsd）を足しても、その組織の月の上限を超えないか。
- * 上限ちょうどまでは使ってよい（超えるときだけ止める）
+ * 上限ちょうどまでは使ってよい（超えるときだけ止める）。
+ * 見込みを出せない（projectedUsd が null。料金表にないモデル）ときは、上限を決めている組織では止める
+ * （上限のない組織は、これまでどおり止めない）
  */
 export async function checkMonthlyBudget(
   db: Db,
-  input: { organizationId: string; projectedUsd: number; at?: Date },
+  input: { organizationId: string; projectedUsd: number | null; at?: Date },
 ): Promise<BudgetCheck> {
   const budgetUsd = await monthlyBudgetOf(db, input.organizationId)
   if (budgetUsd === null) return { allowed: true, budgetUsd, spentUsd: 0 }
   const spent = await monthlySpendOf(db, input.organizationId, input.at ?? new Date())
-  return {
-    allowed: isWithinBudget(spent.totalUsd, input.projectedUsd, budgetUsd),
-    budgetUsd,
-    spentUsd: spent.totalUsd,
+  const spentUsd = spent.totalUsd
+  if (input.projectedUsd === null) {
+    return { allowed: false, reason: 'cost_unknown', budgetUsd, spentUsd }
   }
+  return isWithinBudget(spentUsd, input.projectedUsd, budgetUsd)
+    ? { allowed: true, budgetUsd, spentUsd }
+    : { allowed: false, reason: 'budget_exceeded', budgetUsd, spentUsd }
 }
 
 /** 今月の費用 ＋ 見込み が上限以下か。小数の誤差で「ちょうど」が超えにならないよう、1 万分の 1 ドルで丸める */
