@@ -258,6 +258,8 @@ describe('検索結果の照らし合わせ', () => {
       aiOverviewAsynchronous: true,
       aiOverviewText: '会計ソフトなら◯◯会計と競合Aがよく選ばれています。',
       extractorModel: 'rule-based',
+      // 取れた自然検索の件数
+      organicCount: 4,
     })
     const entities = await db
       .select({
@@ -265,6 +267,7 @@ describe('検索結果の照らし合わせ', () => {
         entityType: serpEntity.entityType,
         organicRank: serpEntity.organicRank,
         organicUrl: serpEntity.organicUrl,
+        matchedDomain: serpEntity.matchedDomain,
         aiOverviewMentioned: serpEntity.aiOverviewMentioned,
       })
       .from(serpEntity)
@@ -277,6 +280,7 @@ describe('検索結果の照らし合わせ', () => {
           entityType: 'brand',
           organicRank: 3,
           organicUrl: 'https://www.maru.example.com/a',
+          matchedDomain: 'maru.example.com',
           aiOverviewMentioned: true,
         },
         {
@@ -284,6 +288,7 @@ describe('検索結果の照らし合わせ', () => {
           entityType: 'competitor',
           organicRank: null,
           organicUrl: null,
+          matchedDomain: 'kyougou-a.example',
           aiOverviewMentioned: true,
         },
         {
@@ -291,6 +296,8 @@ describe('検索結果の照らし合わせ', () => {
           entityType: 'competitor',
           organicRank: null,
           organicUrl: null,
+          // ドメインが未設定なので照合していない
+          matchedDomain: null,
           aiOverviewMentioned: false,
         },
       ]),

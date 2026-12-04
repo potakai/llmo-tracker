@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { PROVIDER_LABEL, percent } from '@/components/labels'
 import { loadSerpPolicy } from '@/lib/live-policies'
-import { competitorRankState, type RankState } from '@/lib/serp-rank'
+import { brandRankState, competitorRankState, type RankState, rankLabel } from '@/lib/serp-rank'
 import { loadBrandForPage } from '@/server/brand-page'
 import { getSerpComparison, type SerpComparisonRow, type SerpRow } from '@/server/queries/serp'
 
@@ -54,16 +54,14 @@ export default async function GooglePage({ params }: { params: Promise<{ brandId
           で、種類が「キーワード」の質問を追加すると、Google での結果を毎朝取ります。
         </p>
       ) : (
-        <ComparisonTable
-          rows={rows}
-          competitors={brand.competitors}
-          brandHasDomain={brand.domain !== null}
-        />
+        <ComparisonTable rows={rows} competitors={brand.competitors} brandDomain={brand.domain} />
       )}
 
       <p className="max-w-3xl text-xs leading-relaxed text-ink-soft">
-        検索順位は、日本の Google（パソコン）での通常の検索結果の順位で、上位 10
-        位まで見ています。「AI による概要」は、検索結果の上に出る AI
+        検索順位は、日本の Google（パソコン）での通常の検索結果（自然検索）の順位です。毎回上位 10
+        件を取っていますが、AI による概要などが枠を使うと、自然検索は 10
+        件より少なくなります。見つからないときは、その日に取れた件数（例：上位 9
+        位まで）に入っていない、と出しています。「AI による概要」は、検索結果の上に出る AI
         のまとめです。名前が出たかどうかは、AI の回答と同じ方法で判定しています。
       </p>
     </div>
@@ -101,9 +99,9 @@ function DomainNotice(props: {
 function ComparisonTable(props: {
   rows: SerpComparisonRow[]
   competitors: Competitor[]
-  brandHasDomain: boolean
+  brandDomain: string | null
 }) {
-  const { rows, competitors, brandHasDomain } = props
+  const { rows, competitors, brandDomain } = props
   return (
     <div className="overflow-x-auto rounded-[var(--radius-box)] border border-rule bg-surface">
       <table className="w-full text-left text-sm" aria-label="Google との比較">
@@ -137,11 +135,7 @@ function ComparisonTable(props: {
                 )}
               </td>
               {row.serp ? (
-                <SerpCells
-                  serp={row.serp}
-                  competitors={competitors}
-                  brandHasDomain={brandHasDomain}
-                />
+                <SerpCells serp={row.serp} competitors={competitors} brandDomain={brandDomain} />
               ) : (
                 <td colSpan={competitors.length + 3} className="px-4 py-2 text-ink-soft">
                   まだ結果がありません（毎朝取ります）
@@ -161,7 +155,11 @@ function ComparisonTable(props: {
   )
 }
 
-function SerpCells(props: { serp: SerpRow; competitors: Competitor[]; brandHasDomain: boolean }) {
+function SerpCells(props: {
+  serp: SerpRow
+  competitors: Competitor[]
+  brandDomain: string | null
+}) {
   const { serp, competitors } = props
   const names = [
     ...(serp.brandInAiOverview ? ['御社'] : []),
@@ -169,9 +167,9 @@ function SerpCells(props: { serp: SerpRow; competitors: Competitor[]; brandHasDo
   ]
   return (
     <>
-      <RankCell state={brandRankState(props.brandHasDomain, serp.brandRank)} isOwn />
+      <RankCell state={brandRankState(serp, props.brandDomain)} isOwn />
       {competitors.map((c) => (
-        <RankCell key={c.id} state={competitorRankState(serp.competitorRanks, c)} />
+        <RankCell key={c.id} state={competitorRankState(serp, c)} />
       ))}
       <td className="px-4 py-2">
         {serp.aiOverviewPresent ? '出た' : '出なかった'}
@@ -192,12 +190,6 @@ function SerpCells(props: { serp: SerpRow; competitors: Competitor[]; brandHasDo
   )
 }
 
-/** 自社の順位の状態。自社の行は結果を保存するときに必ず作るので、未計測はない */
-function brandRankState(hasDomain: boolean, rank: number | null): RankState {
-  if (!hasDomain) return { kind: 'noDomain' }
-  return rank === null ? { kind: 'outOfRange' } : { kind: 'ranked', rank }
-}
-
 /** 順位のセル */
 function RankCell({ state, isOwn = false }: { state: RankState; isOwn?: boolean }) {
   return (
@@ -208,19 +200,12 @@ function RankCell({ state, isOwn = false }: { state: RankState; isOwn?: boolean 
 }
 
 function RankText({ state }: { state: RankState }) {
-  switch (state.kind) {
-    case 'noDomain':
-      return <span className="text-xs text-ink-soft">ドメイン未設定</span>
-    case 'notMeasured':
-      return (
-        <span className="text-ink-soft">
-          未計測
-          <span className="block text-xs">次の検索から順位が出ます</span>
-        </span>
-      )
-    case 'outOfRange':
-      return <span className="text-ink-soft">圏外（11位以下）</span>
-    case 'ranked':
-      return `${state.rank}位`
-  }
+  const { text, note } = rankLabel(state)
+  if (state.kind === 'ranked') return text
+  return (
+    <span className={`text-ink-soft ${state.kind === 'noDomain' ? 'text-xs' : ''}`}>
+      {text}
+      {note && <span className="block text-xs">{note}</span>}
+    </span>
+  )
 }

@@ -2,6 +2,7 @@ import { analysis, prompt, response, run, type SerpMode, serpEntity, serpResult 
 import type { LlmMode } from '@llmo/llm'
 import { and, asc, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
+import type { SavedRank } from '@/lib/serp-rank'
 import { addDays, todayInTokyo, wilsonInterval } from '@/lib/stats'
 import { promptOfResponse, runDate } from './metrics'
 import { countedResponses } from './sample-responses'
@@ -15,10 +16,12 @@ type Provider = 'openai' | 'gemini'
 /** キーワード 1 つ分の、Google の検索の結果（直近でいちばん新しい日のもの） */
 export type SerpRow = {
   searchedOn: string
-  /** 自社の自然検索の順位。上位 10 件になければ null */
-  brandRank: number | null
-  /** 競合 ID ごとの順位 */
-  competitorRanks: Record<string, number | null>
+  /** 取れた自然検索の件数（件数を保存する前の結果では null。画面では「未計測」） */
+  organicCount: number | null
+  /** 自社の順位と、照合に使ったドメイン（自社の行がなければ null） */
+  brandRank: SavedRank | null
+  /** 競合 ID ごとの順位と、照合に使ったドメイン。キーがない競合は、その結果では照合していない */
+  competitorRanks: Record<string, SavedRank>
   aiOverviewPresent: boolean
   aiOverviewAsynchronous: boolean | null
   /** AI による概要に自社の名前が出たか（AI による概要が出なければ null） */
@@ -68,6 +71,7 @@ async function latestSerpResults(
       id: serpResult.id,
       promptId: serpResult.promptId,
       searchedOn: serpResult.searchedOn,
+      organicCount: serpResult.organicCount,
       aiOverviewPresent: serpResult.aiOverviewPresent,
       aiOverviewAsynchronous: serpResult.aiOverviewAsynchronous,
     })
@@ -95,6 +99,7 @@ async function entitiesOf(organizationId: string, brandId: string, serpResultIds
       entityType: serpEntity.entityType,
       competitorId: serpEntity.competitorId,
       organicRank: serpEntity.organicRank,
+      matchedDomain: serpEntity.matchedDomain,
       aiOverviewMentioned: serpEntity.aiOverviewMentioned,
     })
     .from(serpEntity)
@@ -144,6 +149,11 @@ async function aiMentionCounts(
 
 type EntityRow = Awaited<ReturnType<typeof entitiesOf>>[number]
 
+const savedRank = (e: EntityRow): SavedRank => ({
+  rank: e.organicRank,
+  matchedDomain: e.matchedDomain,
+})
+
 function toSerpRow(
   result: Awaited<ReturnType<typeof latestSerpResults>>[number],
   entities: EntityRow[],
@@ -152,8 +162,9 @@ function toSerpRow(
   const competitors = entities.filter((e) => e.competitorId !== null)
   return {
     searchedOn: result.searchedOn,
-    brandRank: brand?.organicRank ?? null,
-    competitorRanks: Object.fromEntries(competitors.map((c) => [c.competitorId, c.organicRank])),
+    organicCount: result.organicCount,
+    brandRank: brand ? savedRank(brand) : null,
+    competitorRanks: Object.fromEntries(competitors.map((c) => [c.competitorId, savedRank(c)])),
     aiOverviewPresent: result.aiOverviewPresent ?? false,
     aiOverviewAsynchronous: result.aiOverviewAsynchronous,
     brandInAiOverview: result.aiOverviewPresent ? (brand?.aiOverviewMentioned ?? false) : null,

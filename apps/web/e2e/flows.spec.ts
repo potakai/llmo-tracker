@@ -215,6 +215,9 @@ test.describe('デモアカウントでログイン済み', () => {
     await expect(table.getByText('の検索結果')).toHaveCount(2)
     // 質問文の質問は出さない
     await expect(table.getByText('中小企業向けのおすすめ会計ソフトは？')).toHaveCount(0)
+    // 見つからないときは、その日に取れた自然検索の件数に合わせて出す（11 位以下とは言わない）
+    await expect(page.getByText(/その日に取れた件数/)).toBeVisible()
+    await expect(page.getByText('圏外（11位以下）')).toHaveCount(0)
   })
 
   test('「サイト診断」タブで、サイト全体の項目・前回からの変化・ページごとの結果が見られる', async ({

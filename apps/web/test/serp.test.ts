@@ -5,6 +5,7 @@ import type { FetchedTask, ParsedSerp, SerpMode, SerpProvider } from '@llmo/serp
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { db } from '@/lib/db'
+import { brandRankState, competitorRankState } from '@/lib/serp-rank'
 import { todayInTokyo } from '@/lib/stats'
 import { getSerpComparison } from '@/server/queries/serp'
 import { TestClient } from './helpers'
@@ -35,21 +36,21 @@ const SERP: ParsedSerp = {
   },
 }
 
-function fixedProvider(mode: SerpMode): SerpProvider {
+function fixedProvider(mode: SerpMode, serp: ParsedSerp): SerpProvider {
   return {
     mode,
     postTask: async () => ({ taskId: `${mode}-${crypto.randomUUID()}`, costUsd: 0.0012 }),
-    fetchTask: async (): Promise<FetchedTask> => ({ status: 'ready', serp: SERP, raw: {} }),
+    fetchTask: async (): Promise<FetchedTask> => ({ status: 'ready', serp, raw: {} }),
   }
 }
 
 /** 検索の結果を 1 日分保存する（ジョブと同じ関数で、指定したモードの結果として） */
-async function saveSerp(promptId: string, mode: SerpMode, date: string) {
+async function saveSerp(promptId: string, mode: SerpMode, date: string, serp: ParsedSerp = SERP) {
   await claimSerpTasks(db, date, [{ promptId, mode }])
   const deps = {
     db,
     // その組織は、保存したモードをそのまま使ってよい（本物の許可がある）
-    serp: { modeFor: () => mode, providerFor: fixedProvider },
+    serp: { modeFor: () => mode, providerFor: (m: SerpMode) => fixedProvider(m, serp) },
     extractorFor: () => createRuleBasedExtractor(),
   }
   const unlimited = { budgetMs: Number.POSITIVE_INFINITY, promptIds: [promptId] }
@@ -103,8 +104,13 @@ describe('GET /api/brands/:brandId/serp（Google との比較）', () => {
       promptId: keywordId,
       serp: {
         searchedOn: todayInTokyo(),
-        brandRank: 2,
-        competitorRanks: { [competitorA.id]: 5, [competitorB.id]: null },
+        organicCount: 3,
+        brandRank: { rank: 2, matchedDomain: 'maru.example.com' },
+        // 競合B はドメインが未設定なので、照合していない
+        competitorRanks: {
+          [competitorA.id]: { rank: 5, matchedDomain: 'a.example' },
+          [competitorB.id]: { rank: null, matchedDomain: null },
+        },
         aiOverviewPresent: true,
         aiOverviewAsynchronous: true,
         brandInAiOverview: true,
@@ -135,7 +141,10 @@ describe('GET /api/brands/:brandId/serp（Google との比較）', () => {
     const res = await client.get(`/api/brands/${brand.id}/serp`)
     const row = res.json.rows.find((r: { promptId: string }) => r.promptId === keywordId)
     expect(row.serp.searchedOn).toBe(tomorrow)
-    expect(row.serp.competitorRanks[competitorB.id]).toBe(1)
+    expect(row.serp.competitorRanks[competitorB.id]).toEqual({
+      rank: 1,
+      matchedDomain: 'hikaku.example',
+    })
   })
 
   it('設定済みの競合のドメインを別の順位のドメインに変えると、次の検索結果の順位が変わる', async () => {
@@ -145,7 +154,10 @@ describe('GET /api/brands/:brandId/serp（Google との比較）', () => {
     const rankOf = async () => {
       const res = await client.get(`/api/brands/${brand.id}/serp`)
       const row = res.json.rows.find((r: { promptId: string }) => r.promptId === keywordId)
-      return { searchedOn: row.serp.searchedOn, rank: row.serp.competitorRanks[competitorA.id] }
+      return {
+        searchedOn: row.serp.searchedOn,
+        rank: row.serp.competitorRanks[competitorA.id].rank,
+      }
     }
     // 今日の結果では a.example の 5 位
     expect(await rankOf()).toEqual({ searchedOn: todayInTokyo(), rank: 5 })
@@ -169,6 +181,61 @@ describe('GET /api/brands/:brandId/serp（Google との比較）', () => {
 
     const row = res.json.rows.find((r: { promptId: string }) => r.promptId === keywordId)
     expect(Object.keys(row.serp.competitorRanks)).not.toContain(added.json.competitor.id)
+  })
+
+  it('検索のあとに競合のドメインを入れても、保存済みの結果は照合していないまま（画面では「圏外」ではなく「未計測」）', async () => {
+    const { client, brand, keywordId } = await setupBrandWithSerp('serp-domain-added-later')
+    const competitorB = brand.competitors.find((c) => c.name === '競合B')!
+
+    await client.request('PATCH', `/api/brands/${brand.id}/competitors/${competitorB.id}`, {
+      domain: 'hikaku.example',
+    })
+    const res = await client.get(`/api/brands/${brand.id}/serp`)
+
+    const row = res.json.rows.find((r: { promptId: string }) => r.promptId === keywordId)
+    expect(row.serp.competitorRanks[competitorB.id]).toEqual({ rank: null, matchedDomain: null })
+  })
+
+  it('自然検索の件数は、その日の結果で取れた件数になる（0 件なら 0）', async () => {
+    const { client, brand, keywordId } = await setupBrandWithSerp('serp-no-results')
+    const tomorrow = todayInTokyo(new Date(Date.now() + 24 * 60 * 60 * 1000))
+
+    await saveSerp(keywordId, 'fake', tomorrow, { organic: [], aiOverview: null })
+    const res = await client.get(`/api/brands/${brand.id}/serp`)
+
+    const row = res.json.rows.find((r: { promptId: string }) => r.promptId === keywordId)
+    expect(row.serp).toMatchObject({
+      searchedOn: tomorrow,
+      organicCount: 0,
+      brandRank: { rank: null, matchedDomain: 'maru.example.com' },
+    })
+  })
+
+  it('自社・競合とも https://WWW.Example.com/ の形で登録しても、照合したドメインは今のドメインと同じとみなされる', async () => {
+    const client = new TestClient()
+    await client.signUp('serp-domain-notation')
+    await client.createOrganization('serp-domain-notation Inc')
+    const { json } = await client.post('/api/brands', {
+      name: '◯◯会計',
+      domain: 'https://WWW.Maru.Example.com/',
+      competitors: [{ name: '競合A', domain: 'https://WWW.A.Example/' }],
+      prompts: [{ text: '会計ソフト おすすめ', kind: 'keyword' }],
+      samplesPerPrompt: 1,
+    })
+    const brand = json.brand as {
+      id: string
+      domain: string
+      prompts: { id: string }[]
+      competitors: { id: string; domain: string }[]
+    }
+    const competitorA = brand.competitors[0]!
+    await saveSerp(brand.prompts[0]!.id, 'fake', todayInTokyo())
+
+    const res = await client.get(`/api/brands/${brand.id}/serp`)
+
+    const { serp } = res.json.rows[0]
+    expect(brandRankState(serp, brand.domain)).toEqual({ kind: 'ranked', rank: 2 })
+    expect(competitorRankState(serp, competitorA)).toEqual({ kind: 'ranked', rank: 5 })
   })
 
   it('他の組織のブランドは 404', async () => {
@@ -210,7 +277,7 @@ describe('getSerpComparison', () => {
     await db.delete(serpResult).where(eq(serpResult.promptId, keywordId))
     await saveSerp(keywordId, 'live', todayInTokyo())
     const after = await getSerpComparison(organizationId, brand.id, live)
-    expect(after.rows.find((r) => r.promptId === keywordId)?.serp?.brandRank).toBe(2)
+    expect(after.rows.find((r) => r.promptId === keywordId)?.serp?.brandRank?.rank).toBe(2)
   })
 
   it('いちばん新しい日の結果を出し、直近 7 日より前の結果は出さない', async () => {
