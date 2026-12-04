@@ -13,7 +13,7 @@ export type SerpBrand = {
   competitors: { id: string; name: string; aliases: string[]; domain: string | null }[]
 }
 
-/** そのドメインのサイトの、自然検索でいちばん上の順位。上位 10 件になければ null */
+/** そのドメインのサイトの、自然検索でいちばん上の順位。取れた自然検索の中になければ null */
 export function bestOrganicRank(
   organic: readonly OrganicResult[],
   domain: string | null,
@@ -30,12 +30,14 @@ type EntityRow = {
   competitorId: string | null
   organicRank: number | null
   organicUrl: string | null
+  matchedDomain: string | null
   aiOverviewMentioned: boolean | null
 }
 
 /**
  * 自社と競合ごとの、自然検索の順位と、AI による概要に名前が出たか。
  * 順位は brand.domain / competitor.domain で照合する（ドメインが未設定なら null）。
+ * 照合に使ったドメインも残し、あとからドメインを入れた・変えたときに「未計測」と出せるようにする。
  * 名前は抽出器の結果で判定する（AI による概要が出なければ null）
  */
 export function toEntityRows(
@@ -62,6 +64,7 @@ export function toEntityRows(
       competitorId,
       organicRank: ranked?.rank ?? null,
       organicUrl: ranked?.url ?? null,
+      matchedDomain: domain,
       aiOverviewMentioned: mentioned(competitorId),
     }
   }
@@ -112,6 +115,7 @@ export async function saveSerpSuccess(
         // 取れたので、前の障害のエラーは同じ更新の中で消す
         lastFetchError: null,
         lastFetchErrorAt: null,
+        organicCount: serp.organic.length,
         aiOverviewPresent: serp.aiOverview !== null,
         aiOverviewAsynchronous: serp.aiOverview?.asynchronous ?? null,
         aiOverviewText: serp.aiOverview?.text ?? null,
