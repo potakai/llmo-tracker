@@ -17,3 +17,9 @@ export const E2E_ADMIN = {
 
 /** 管理者の画面で切り替える、E2E 用の組織（毎回作り直す） */
 export const E2E_CLIENT_ORGANIZATION = { name: 'E2E 取引先', slug: 'e2e-client' } as const
+
+/**
+ * E2E の相手が本番モード（`next start`）のサーバーか。CI では本番モード、手元では `pnpm dev` に対して動かす
+ * （playwright.config.ts の webServer と揃える）
+ */
+export const IS_PRODUCTION_SERVER = Boolean(process.env.CI)

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { DEMO_STATE } from './paths'
+import { DEMO_STATE, IS_PRODUCTION_SERVER } from './paths'
 
 test('デモアカウントでログインすると、30日分のダッシュボードが見られる', async ({ page }) => {
   await page.goto('/')
@@ -26,6 +26,15 @@ test('デモアカウントでログインすると、30日分のダッシュボ
   // 実行の詳細で、回答の中身が見られる
   await page.getByRole('link', { name: '回答を見る' }).first().click()
   await expect(page.getByText('中小企業向けのおすすめ会計ソフトは？').first()).toBeVisible()
+})
+
+test('本番では、デモのログイン画面に開発者向けの案内（pnpm db:seed）を出さない', async ({
+  page,
+}) => {
+  await page.goto('/login?demo=1')
+  await expect(page.getByText(/30日分のサンプルデータを見られます/)).toBeVisible()
+  // 開発環境（pnpm dev）では、先にデモデータを作る手順を案内する
+  await expect(page.getByText('pnpm db:seed')).toHaveCount(IS_PRODUCTION_SERVER ? 0 : 1)
 })
 
 test('間違ったパスワードでは、ログインできないことが伝わる', async ({ page }) => {

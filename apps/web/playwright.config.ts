@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test'
-import { E2E_ADMIN } from './e2e/paths'
+import { E2E_ADMIN, IS_PRODUCTION_SERVER } from './e2e/paths'
 
 /**
  * ブラウザで画面を通しで確かめる E2E テスト。
@@ -32,7 +32,7 @@ export default defineConfig({
     { name: 'chromium', use: { ...devices['Desktop Chrome'] }, dependencies: ['setup'] },
   ],
   webServer: {
-    command: isCI ? 'pnpm start' : 'pnpm dev',
+    command: IS_PRODUCTION_SERVER ? 'pnpm start' : 'pnpm dev',
     url: 'http://localhost:3000',
     reuseExistingServer: !isCI,
     timeout: 120_000,
