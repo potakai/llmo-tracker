@@ -7,7 +7,7 @@ import {
 } from '@llmo/runner'
 import { Hono } from 'hono'
 import { db } from '@/lib/db'
-import { getSitePolicy } from '@/lib/site'
+import { loadSitePolicy } from '@/lib/live-policies'
 import type { OrgEnv } from '../context'
 import { errors } from '../errors'
 import { brandParams } from '../schemas/brand'
@@ -31,7 +31,7 @@ export const createSiteAuditRoutes = (dispatch: Dispatch) =>
         created = await createManualSiteAudit(db, {
           brandId: brand.id,
           domain: brand.domain,
-          mode: getSitePolicy().modeFor(organizationId),
+          mode: (await loadSitePolicy(organizationId)).modeFor(organizationId),
           date: tokyoDate(new Date()),
         })
       } catch (error) {

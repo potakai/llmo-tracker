@@ -1,4 +1,27 @@
 export { type AnalyzeDeps, analyzeRun } from './analyze'
+export {
+  API_HEALTH_WINDOW_HOURS,
+  type ApiErrorKind,
+  type ApiHealth,
+  classifyApiError,
+  getApiHealth,
+  PERMANENT_API_ERRORS,
+} from './api-health'
+export {
+  BUDGET_EXCEEDED_MESSAGE,
+  type BudgetCheck,
+  type BudgetStopReason,
+  COST_UNKNOWN_MESSAGE,
+  checkMonthlyBudget,
+  isWithinBudget,
+  type MonthlySpend,
+  monthlyBudgetOf,
+  monthlySpendByOrganization,
+  monthlySpendOf,
+  remainingDaysInTokyoMonth,
+  type TokyoMonth,
+  tokyoMonthOf,
+} from './budget'
 export { createManualRun, createScheduledRun, RunAlreadyActiveError } from './create-run'
 export { createDailyRuns, type DailyRunsResult, isDemoMetadata, tokyoDate } from './daily'
 export {
@@ -6,6 +29,9 @@ export {
   type ExecuteRunDeps,
   executeRun,
   executeRunSlice,
+  projectedAnalysesCostUsd,
+  projectedRunCostUsd,
+  projectedTasksCostUsd,
   type RunLlm,
   RunNotFoundError,
   type RunSliceOptions,
@@ -13,6 +39,13 @@ export {
   type RunSummary,
   toCitations,
 } from './execute-run'
+export {
+  EXTERNAL_API_CALL_RETENTION_DAYS,
+  type ExternalApiCallResult,
+  pruneExternalApiCalls,
+  recordExternalApiCall,
+} from './external-api-calls'
+export { type LiveGrantsByKind, loadLiveGrants } from './live-access'
 export {
   abandonRun,
   type ClosedRun,
@@ -31,6 +64,7 @@ export {
   giveUpSerpTasks,
   postSerpTasks,
   recoverStaleSerpResults,
+  SERP_API_ERROR_PREFIXES,
   type SerpDeps,
   type SerpJobSteps,
   type SerpSliceOptions,

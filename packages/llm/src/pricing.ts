@@ -160,3 +160,25 @@ export function typicalAnswerCostUsd(
     searchesUsedThisMonth: beyondFreeSearches ? Number.POSITIVE_INFINITY : 0,
   })
 }
+
+/**
+ * 1 回の抽出（AI による概要などから名前を抜き出す）で使う量の目安。抽出は OpenAI で、検索はしない。
+ * 実測ではなく、抽出のプロンプト（説明・登録した名前・本文）と JSON の出力の長さからの見積もり。
+ * 月の費用の上限を確かめるときに使うので、少なく見積もらないよう多めにしている
+ */
+const TYPICAL_EXTRACTION_USAGE = { inputTokens: 3_000, outputTokens: 500 }
+
+/** 抽出（OpenAI）1 回の費用。料金表にないモデルや、トークン数が取れなかったときは null */
+export function extractionCostUsd(input: {
+  model: string
+  inputTokens: number | null
+  outputTokens: number | null
+  at: Date
+}): number | null {
+  return estimateCostUsd({ ...input, provider: 'openai', searchCount: 0 })
+}
+
+/** 抽出（OpenAI）1 回の費用の目安。料金表にないモデルは null */
+export function typicalExtractionCostUsd(model: string, at: Date): number | null {
+  return extractionCostUsd({ model, at, ...TYPICAL_EXTRACTION_USAGE })
+}

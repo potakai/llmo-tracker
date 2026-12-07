@@ -35,8 +35,12 @@ pnpm inngest:dev    # Inngest の開発サーバー（RUN_DISPATCH=inngest と I
 - **スキーマを変えたら `pnpm db:generate` でマイグレーションを作り、`packages/db/drizzle/` ごとコミット**する。生成された SQL は手で書き換えない（既存のデータを直す必要があるときだけ、SQL の先頭に追記して理由をコメントする）
 - `packages/db/src/schema/auth.ts` は Better Auth の生成物。手で編集せず `pnpm auth:generate` で作り直す
 - **本物の AI API は叩かない**。開発・テストは `LLM_MODE=fake`。`LLM_MODE=live` や `pnpm ask` は費用がかかるので、人に頼まれたときだけ
-- **本物の DataForSEO も叩かない**。開発・テストは `SERP_MODE` を未設定（フェイク）にする。DataForSEO を使う場所では `createSerpPolicy(env)` を通す（本物は `SERP_MODE=live` かつ `LIVE_ORGANIZATION_IDS` の組織だけ）
-- AI のプロバイダーや抽出器を新しく使う場所では、`createProvidersFromEnv` を直接呼ばず `createLlmPolicy(env).llmFor(organizationId)` を通す（本物の AI は `LIVE_ORGANIZATION_IDS` の組織だけ）
+- **本物の DataForSEO も叩かない**。開発・テストは `SERP_MODE` を未設定（フェイク）にする。DataForSEO を使う場所では `createSerpPolicy(env, grants)` を通す（本物は `SERP_MODE=live` かつ、管理者の画面で本物にした組織か `LIVE_ORGANIZATION_IDS` の組織だけ）
+- AI のプロバイダーや抽出器を新しく使う場所では、`createProvidersFromEnv` を直接呼ばず `createLlmPolicy(env).llmFor(organizationId)` を通す（本物の AI は、管理者の画面で本物にした組織か `LIVE_ORGANIZATION_IDS` の組織だけ）
+- **本物を使う許可は DB にあり、プロセスの途中で変わる**。Web では `apps/web/src/lib/live-policies.ts` の `load*Policy()` を、ジョブのステップ・リクエストの最初に 1 回呼んで使う（ポリシーをモジュールに置いて使い回さない。質問やページごとに DB を読まない）
+- デモ組織は、管理者の画面の許可・`LIVE_ORGANIZATION_IDS`（`*` を含む）より優先して本物にしない（`loadLiveGrants` が `denied` に入れ、ポリシーが見る）。デモかどうかを DB から確かめられないときは、どの組織も本物にしない（`denied: 'all'`）
+- 本物の外部 API（OpenAI・Gemini・DataForSEO・サイト診断のサイトの取得）を呼ぶ場所を足したら、呼ぶたびに結果を記録する。OpenAI・Gemini は `createLlmPolicy` の `onApiCall` がプロバイダーに渡す fetch で 1 リクエストごとに記録する（SDK の再試行も 1 回ずつ）ので、SDK の外側で記録し直さない。それ以外は `recordExternalApiCall`（`packages/runner`）。本物の AI を呼ぶ前には `checkMonthlyBudget` で月の費用の上限を確かめる（費用は月の集計 `monthlySpendByOrganization` に入る列に残す）
+- 管理者（`/admin`・`/api/admin`）は `ADMIN_USER_IDS` で決める。管理者でなければ 404 を返す
 - 質問（prompt）の文面は書き換えない設計。変えたいときはアーカイブして新しく追加する
 - 環境変数はルートの `.env` に 1 つ（`apps/web/.env` は作らない）。足したら `.env.example` に足す。CI（`.github/workflows/ci.yml`）には、**CI の中で実際に使うものだけ**足す（CI は `LLM_MODE=fake` で、run を同じプロセスで実行するので、本物の AI のキーや Inngest のキーは要らない）。本番で使うものは Vercel の環境変数に入れる
 - Web から run をジョブに渡すときは `run/requested` イベントを送り、ID は `createRunRequestedEvent`（`run-<runId>`）で作る。ID を変えると同じ run が二重に動く

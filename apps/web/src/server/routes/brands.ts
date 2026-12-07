@@ -2,7 +2,7 @@ import { brand, competitor, prompt } from '@llmo/db'
 import { and, asc, desc, eq, isNull } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { db } from '@/lib/db'
-import { getSerpPolicy } from '@/lib/serp'
+import { loadSerpPolicy } from '@/lib/live-policies'
 import type { OrgEnv } from '../context'
 import { errors } from '../errors'
 import { getBrandHints } from '../queries/hints'
@@ -116,7 +116,7 @@ export const brandRoutes = new Hono<OrgEnv>()
     await findBrandInOrg(organizationId, brandId)
     return c.json(
       await getSerpComparison(organizationId, brandId, {
-        serpMode: getSerpPolicy().modeFor(organizationId),
+        serpMode: (await loadSerpPolicy(organizationId)).modeFor(organizationId),
         llmMode: c.var.llmMode,
       }),
     )

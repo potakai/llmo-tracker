@@ -86,3 +86,12 @@ describe('サイト診断', () => {
     expect(names).toEqual(['prepare'])
   })
 })
+
+describe('外部 API の呼び出しの記録', () => {
+  it('古い記録を消す処理を、毎日（4 時、日本時間）動かす', async () => {
+    expect(internals('prune-external-api-calls').opts.triggers).toEqual([
+      { cron: 'TZ=Asia/Tokyo 0 4 * * *' },
+    ])
+    expect(await stepNamesOf('prune-external-api-calls')).toEqual(['prune-external-api-calls'])
+  })
+})

@@ -3,13 +3,14 @@ import {
   createDailyRuns,
   dbNow,
   executeRunSlice,
+  pruneExternalApiCalls,
   RunNotFoundError,
   recoverStaleRuns,
   tokyoDate,
 } from '@llmo/runner'
 import { NonRetriableError } from 'inngest'
 import { db } from '@/lib/db'
-import { getLlmPolicy } from '@/lib/llm'
+import { loadLlmPolicy } from '@/lib/live-policies'
 import { inngest } from './client'
 import { createRunRequestedEvent, runRequested } from './events'
 import { recoverStaleSerpFunction, serpDailyFunction } from './serp'
@@ -50,12 +51,12 @@ export const executeRunFunction = inngest.createFunction(
     const { runId } = event.data
     // この時刻より前に失敗していた回答だけを聞き直す（関数のやり直しでも同じ値を使うよう、ステップで覚えておく）
     const retryFailedBefore = new Date(await step.run('start', () => dbNow(db)))
-    const deps = { db, llmFor: getLlmPolicy().llmFor }
-
     for (let slice = 1; ; slice += 1) {
       const result = await step.run(`slice-${slice}`, async () => {
         try {
-          return await executeRunSlice(deps, runId, {
+          // 本物を使う許可は、ステップ（slice）の最初に DB から 1 回読む。管理者が許可を外したら、次の slice から本物を呼ばない
+          const { llmFor } = await loadLlmPolicy()
+          return await executeRunSlice({ db, llmFor }, runId, {
             budgetMs: SLICE_BUDGET_MS,
             retryFailedBefore,
           })
@@ -113,6 +114,19 @@ export const recoverStaleRunsFunction = inngest.createFunction(
   },
 )
 
+/**
+ * 外部 API の呼び出しの記録（external_api_call）の古い行を消す（毎日）。管理者の画面は直近 24 時間しか見ないので、
+ * EXTERNAL_API_CALL_RETENTION_DAYS（30 日）より古い行は要らない
+ */
+export const pruneExternalApiCallsFunction = inngest.createFunction(
+  { id: 'prune-external-api-calls', triggers: [{ cron: 'TZ=Asia/Tokyo 0 4 * * *' }] },
+  async ({ step, logger }) => {
+    const deleted = await step.run('prune-external-api-calls', () => pruneExternalApiCalls(db))
+    logger.info('古い外部 API の呼び出しの記録を消しました', { deleted })
+    return { deleted }
+  },
+)
+
 export const functions = [
   executeRunFunction,
   dailyRunsFunction,
@@ -122,4 +136,5 @@ export const functions = [
   executeSiteAuditFunction,
   siteAuditWeeklyFunction,
   recoverStaleSiteAuditsFunction,
+  pruneExternalApiCallsFunction,
 ]

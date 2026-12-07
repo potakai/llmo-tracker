@@ -9,8 +9,10 @@ export function createGeminiProvider(options: {
   apiKey: string
   model?: string
   maxRetries?: number
+  /** 実際のリクエストに使う fetch（呼び出しの記録・テスト用）。省略すると globalThis.fetch */
+  fetch?: typeof fetch
 }): AnswerProvider {
-  const google = createGoogleGenerativeAI({ apiKey: options.apiKey })
+  const google = createGoogleGenerativeAI({ apiKey: options.apiKey, fetch: options.fetch })
   const model = options.model ?? DEFAULT_GEMINI_MODEL
 
   return {
