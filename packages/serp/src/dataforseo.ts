@@ -56,6 +56,12 @@ const envelopeSchema = z.object({
 
 type DataForSeoTask = z.infer<typeof taskSchema>
 
+/** HTTP のエラーのときの本文。DataForSEO はここにも理由（認証の失敗・アカウントの停止など）を返すことがある */
+const httpErrorBodySchema = z.object({
+  status_code: z.number(),
+  status_message: z.string(),
+})
+
 export function createDataForSeoProvider(options: DataForSeoOptions): SerpProvider {
   const doFetch = options.fetch ?? globalThis.fetch
   const baseUrl = options.baseUrl ?? DATAFORSEO_BASE_URL
@@ -67,14 +73,7 @@ export function createDataForSeoProvider(options: DataForSeoOptions): SerpProvid
       ...init,
       headers: { authorization, 'content-type': 'application/json' },
     })
-    if (!res.ok) {
-      throw new SerpApiError(
-        `DataForSEO が HTTP ${res.status} を返しました`,
-        null,
-        'request',
-        res.status,
-      )
-    }
+    if (!res.ok) throw await httpError(res)
     const parsed = envelopeSchema.safeParse(await readJson(res))
     if (!parsed.success) {
       throw new SerpApiError(
@@ -128,6 +127,27 @@ export function toFetchedTask(task: DataForSeoTask): FetchedTask {
   }
   const result = task.result?.[0]
   return { status: 'ready', serp: parseSerpResult(result), raw: result ?? null }
+}
+
+/**
+ * HTTP のエラーを例外にする。本文に DataForSEO の status_code と status_message があれば、それも入れる
+ * （本文のほかの値は入れない）。本文が JSON でない・読めない・形が違うときは、HTTP のステータスだけにする
+ */
+async function httpError(res: Response): Promise<SerpApiError> {
+  const message = `DataForSEO が HTTP ${res.status} を返しました`
+  const parsed = httpErrorBodySchema.safeParse(await readJsonOrNull(res))
+  if (!parsed.success) return new SerpApiError(message, null, 'request', res.status)
+  const { status_code, status_message } = parsed.data
+  return new SerpApiError(`${message}：${status_message}`, status_code, 'request', res.status)
+}
+
+/** 本文を JSON として読む。読めなければ null（エラーの本文を読むときに使う） */
+async function readJsonOrNull(res: Response): Promise<unknown> {
+  try {
+    return JSON.parse(await res.text())
+  } catch {
+    return null
+  }
 }
 
 /** 本文を JSON として読む。JSON でなければ、応答の形の違いとして扱う */

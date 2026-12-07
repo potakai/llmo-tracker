@@ -1,6 +1,7 @@
 import {
   brand as brandTable,
   competitor,
+  externalApiCall,
   organization,
   prompt,
   serpAiOverviewReference,
@@ -8,6 +9,7 @@ import {
   serpResult,
 } from '@llmo/db'
 import {
+  createDataForSeoProvider,
   createFakeSerpProvider,
   createSerpPolicy,
   type FetchedTask,
@@ -709,6 +711,95 @@ describe('本物の DataForSEO の許可がなくなった組織（頼む・取�
     expect(live.posted).toEqual([keyword])
     expect(live.fetched).toEqual([keyword])
     expect((await rowsOf(ids, date))[0]?.status).toBe('succeeded')
+  })
+})
+
+describe('本物の DataForSEO が HTTP のエラーを返したとき（返ってきた理由も残す）', () => {
+  /** HTTP 403 で、本文に DataForSEO のステータスが入った応答 */
+  const forbidden = () =>
+    new Response(
+      JSON.stringify({ status_code: 40201, status_message: 'Your account has been suspended.' }),
+      { status: 403, headers: { 'content-type': 'application/json' } },
+    )
+  const taskCreated = () =>
+    new Response(
+      JSON.stringify({
+        status_code: 20000,
+        status_message: 'Ok.',
+        tasks: [{ id: 'task-403', status_code: 20100, status_message: 'Task Created.', cost: 0 }],
+      }),
+      { status: 200 },
+    )
+
+  /** 決まった順に応答を返す本物のプロバイダー（本物の API は叩かない） */
+  function liveProviderReturning(responses: Response[]) {
+    const fetch = (async () => {
+      const res = responses.shift()
+      if (!res) throw new Error('想定より多く呼ばれた')
+      return res
+    }) as unknown as typeof globalThis.fetch
+    return createDataForSeoProvider({ login: 'me', password: 'pw', fetch })
+  }
+
+  async function liveRow(label: string) {
+    const { brand, prompts } = await seedBrand({ keywords: [uniqueKeyword(label)] })
+    const date = nextDate()
+    const ids = keywordIds(prompts)
+    await claimSerpTasks(db, date, [{ promptId: ids[0]!, mode: 'live' }])
+    return { organizationId: brand.organizationId, date, ids }
+  }
+
+  async function callsOf(organizationId: string) {
+    return db
+      .select({
+        succeeded: externalApiCall.succeeded,
+        httpStatus: externalApiCall.httpStatus,
+        errorCode: externalApiCall.errorCode,
+        error: externalApiCall.error,
+      })
+      .from(externalApiCall)
+      .where(eq(externalApiCall.organizationId, organizationId))
+      .orderBy(asc(externalApiCall.calledAt))
+  }
+
+  it('task_post で HTTP 403 が返ると、行のエラーと呼び出しの記録に status_code と status_message を入れる', async () => {
+    const { organizationId, date, ids } = await liveRow('頼むときに 403')
+    const deps = depsWith({ live: liveProviderReturning([forbidden()]) })
+
+    await postSerpTasks(deps, date, { ...UNLIMITED, promptIds: ids })
+
+    const [row] = await rowsOf(ids, date)
+    expect(row?.status).toBe('failed')
+    expect(row?.error).toMatch(/HTTP 403.*Your account has been suspended\..*40201/)
+    expect(await callsOf(organizationId)).toEqual([
+      {
+        succeeded: false,
+        httpStatus: 403,
+        errorCode: '40201',
+        error: expect.stringMatching(/HTTP 403.*Your account has been suspended\..*40201/),
+      },
+    ])
+  })
+
+  it('task_get で HTTP 403 が返ると、最後のエラーと呼び出しの記録に status_code と status_message を入れる', async () => {
+    const { organizationId, date, ids } = await liveRow('取りに行くときに 403')
+    const deps = depsWith({ live: liveProviderReturning([taskCreated(), forbidden()]) })
+    const options = { ...UNLIMITED, promptIds: ids }
+
+    await postSerpTasks(deps, date, options)
+    await collectSerpResults(deps, date, options)
+
+    const [row] = await rowsOf(ids, date)
+    expect(row?.status).toBe('pending')
+    expect(row?.lastFetchError).toMatch(/HTTP 403.*Your account has been suspended\..*40201/)
+    const calls = await callsOf(organizationId)
+    expect(calls).toHaveLength(2)
+    expect(calls[1]).toEqual({
+      succeeded: false,
+      httpStatus: 403,
+      errorCode: '40201',
+      error: expect.stringMatching(/HTTP 403.*Your account has been suspended\..*40201/),
+    })
   })
 })
 

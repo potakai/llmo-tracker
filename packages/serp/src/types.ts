@@ -92,7 +92,10 @@ export type SerpErrorScope = 'request' | 'task'
 export class SerpApiError extends Error {
   constructor(
     message: string,
-    /** DataForSEO のステータスコード。HTTP のエラーや応答の形の違いでは null */
+    /**
+     * DataForSEO のステータスコード。応答の形の違いでは null。
+     * HTTP のエラーでは、本文に status_code があればそれ（なければ null）
+     */
     readonly statusCode: number | null,
     readonly scope: SerpErrorScope,
     /** HTTP のエラーのときの、HTTP のステータス（それ以外は null） */

@@ -288,6 +288,65 @@ describe('createDataForSeoProvider のエラー（障害か、タスク自体の
     expect(envelope.message).toMatch(/Internal Error/)
   })
 
+  /** HTTP のエラーで、本文に DataForSEO のステータスが入った応答（ほかの値は、エラーの文に入れてはいけない） */
+  const httpErrorWithStatus = (status: number) =>
+    new Response(
+      JSON.stringify({
+        status_code: 40201,
+        status_message: 'Your account has been suspended.',
+        login: 'secret-login',
+        tasks: null,
+      }),
+      { status, headers: { 'content-type': 'application/json' } },
+    )
+
+  it.each([
+    ['task_post', (p: ReturnType<typeof createDataForSeoProvider>) => p.postTask({ keyword: 'a' })],
+    [
+      'task_get',
+      (p: ReturnType<typeof createDataForSeoProvider>) =>
+        p.fetchTask({ taskId: 'task-1', keyword: 'a' }),
+    ],
+  ])(
+    '%s：HTTP 403 で本文に status_code と status_message が返ると、両方をエラーに入れる',
+    async (_, call) => {
+      const stub = stubFetch([httpErrorWithStatus(403)])
+      const provider = createDataForSeoProvider({ login: 'me', password: 'pw', fetch: stub.fetch })
+
+      const error = await caught(call(provider))
+
+      expect(error).toMatchObject({ scope: 'request', statusCode: 40201, httpStatus: 403 })
+      expect(error.message).toBe(
+        'DataForSEO が HTTP 403 を返しました：Your account has been suspended.',
+      )
+      expect(error.message).not.toContain('secret-login')
+    },
+  )
+
+  it.each([
+    ['task_post', (p: ReturnType<typeof createDataForSeoProvider>) => p.postTask({ keyword: 'a' })],
+    [
+      'task_get',
+      (p: ReturnType<typeof createDataForSeoProvider>) =>
+        p.fetchTask({ taskId: 'task-1', keyword: 'a' }),
+    ],
+  ])(
+    '%s：HTTP 401 で本文が JSON でない・形が違うと、HTTP のステータスだけの文にする',
+    async (_, call) => {
+      const stub = stubFetch([
+        new Response('Unauthorized', { status: 401 }),
+        new Response(JSON.stringify({ status_code: '40100', detail: 'x' }), { status: 401 }),
+      ])
+      const provider = createDataForSeoProvider({ login: 'me', password: 'pw', fetch: stub.fetch })
+
+      for (let i = 0; i < 2; i++) {
+        const error = await caught(call(provider))
+        expect(error).toMatchObject({ scope: 'request', statusCode: null, httpStatus: 401 })
+        expect(error.message).toBe('DataForSEO が HTTP 401 を返しました')
+      }
+    },
+  )
+
   it('タスク自体のエラー（取り直しても同じ）は、task として返す', async () => {
     const stub = stubFetch([
       envelope({ id: 'task-1', status_code: 40400, status_message: 'Not Found.' }),
