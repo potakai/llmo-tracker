@@ -1,0 +1,255 @@
+import { execFile } from 'node:child_process'
+import dgram from 'node:dgram'
+import dns from 'node:dns'
+import http from 'node:http'
+import https from 'node:https'
+import { createRequire } from 'node:module'
+import net, { type AddressInfo, type LookupFunction } from 'node:net'
+import path from 'node:path'
+import tls from 'node:tls'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { allowedHostsFromEnv, takeBlockedConnections } from '../src/index'
+
+// 実在しないドメイン（.invalid）と、文書用の IP（TEST-NET-3）。止まらなくても本物の API には届かない
+const BLOCKED_HOST = 'blocked.example.invalid'
+const BLOCKED_URL = `https://${BLOCKED_HOST}/v1/responses`
+const BLOCKED_IP = '203.0.113.10'
+
+const GUARD_MESSAGE = /外部へのネットワーク接続/
+
+/** 投げられた（または reject された）エラーを返す。エラーにならなければ落とす */
+async function errorOf(run: () => unknown): Promise<Error> {
+  try {
+    await run()
+  } catch (error) {
+    return error as Error
+  }
+  throw new Error('エラーになりませんでした')
+}
+
+/** 'error' を出すまで待つ（http のリクエスト・net のソケットなど） */
+function errorEventOf(emitter: NodeJS.EventEmitter): Promise<Error> {
+  return new Promise((resolve, reject) => {
+    emitter.on('error', resolve)
+    emitter.on('connect', () => reject(new Error('接続できてしまいました')))
+    emitter.on('response', () => reject(new Error('応答が返ってきてしまいました')))
+  })
+}
+
+/** エラー本体か、その cause（fetch は TypeError で包む）のメッセージ */
+function messageOf(error: Error): string {
+  const cause = error.cause instanceof Error ? ` / ${error.cause.message}` : ''
+  return `${error.message}${cause}`
+}
+
+function blockedTargets(): string[] {
+  return takeBlockedConnections().map((blocked) => blocked.target)
+}
+
+/** 名前を、決めた IP に解決する（サイト診断のテストと同じやり方） */
+function lookupTo(address: string): LookupFunction {
+  return (_hostname, options, callback) => {
+    const family = net.isIPv6(address) ? 6 : 4
+    if (options.all) {
+      ;(callback as unknown as (err: null, all: { address: string; family: number }[]) => void)(
+        null,
+        [{ address, family }],
+      )
+      return
+    }
+    callback(null, address, family)
+  }
+}
+
+describe('外へのネットワーク接続は止まる', () => {
+  it('fetch で外に出ようとすると、行き先の URL が分かるエラーになる', async () => {
+    const error = await errorOf(() => fetch(BLOCKED_URL))
+
+    expect(messageOf(error)).toMatch(GUARD_MESSAGE)
+    expect(messageOf(error)).toContain(BLOCKED_URL)
+    expect(blockedTargets()).toContain(BLOCKED_URL)
+  })
+
+  it('Request を渡す fetch でも止まる', async () => {
+    const error = await errorOf(() => fetch(new Request(BLOCKED_URL, { method: 'POST' })))
+
+    expect(messageOf(error)).toContain(BLOCKED_URL)
+    expect(blockedTargets()).toContain(BLOCKED_URL)
+  })
+
+  it('http モジュールで外に出ようとすると、エラーになる', async () => {
+    const error = await errorEventOf(http.get(`http://${BLOCKED_HOST}/`))
+
+    expect(error.message).toMatch(GUARD_MESSAGE)
+    expect(blockedTargets()).toContain(`${BLOCKED_HOST}:80`)
+  })
+
+  it('https モジュールで外に出ようとすると、エラーになる', async () => {
+    const error = await errorEventOf(https.request(BLOCKED_URL).end())
+
+    expect(error.message).toMatch(GUARD_MESSAGE)
+    expect(blockedTargets()).toContain(`${BLOCKED_HOST}:443`)
+  })
+
+  it('net・tls で直接つなごうとすると、エラーになる', async () => {
+    const netError = await errorEventOf(net.connect({ host: BLOCKED_HOST, port: 5432 }))
+    const tlsError = await errorEventOf(tls.connect({ host: BLOCKED_HOST, port: 443 }))
+    const portFirstError = await errorEventOf(net.connect(443, BLOCKED_IP))
+
+    expect(netError.message).toMatch(GUARD_MESSAGE)
+    expect(tlsError.message).toMatch(GUARD_MESSAGE)
+    expect(portFirstError.message).toMatch(GUARD_MESSAGE)
+    expect(blockedTargets()).toEqual([
+      `${BLOCKED_HOST}:5432`,
+      `${BLOCKED_HOST}:443`,
+      `${BLOCKED_IP}:443`,
+    ])
+  })
+
+  it('名前解決を差し替えて外の IP に解決させても、つなぐ前に止まる', async () => {
+    const request = http.get({ host: 'maru.example.com', port: 80, lookup: lookupTo(BLOCKED_IP) })
+
+    const error = await errorEventOf(request)
+
+    expect(error.message).toMatch(GUARD_MESSAGE)
+    expect(blockedTargets()).toContain(`maru.example.com:80 → ${BLOCKED_IP}`)
+  })
+
+  it('名前解決だけでも、外の名前は引かない', async () => {
+    const lookupError = await errorOf(() => dns.promises.lookup(BLOCKED_HOST))
+    const resolveError = await errorOf(() => dns.promises.resolveTxt(BLOCKED_HOST))
+    const resolverError = await errorOf(() => new dns.promises.Resolver().resolve4(BLOCKED_HOST))
+    const callbackError = await new Promise<Error | null>((resolve) =>
+      dns.resolve4(BLOCKED_HOST, (error) => resolve(error)),
+    )
+
+    for (const error of [lookupError, resolveError, resolverError, callbackError]) {
+      expect(error?.message).toMatch(GUARD_MESSAGE)
+    }
+    expect(blockedTargets()).toEqual(Array(4).fill(BLOCKED_HOST))
+  })
+
+  it('UDP で外に送ろうとすると、エラーになる', async () => {
+    const socket = dgram.createSocket('udp4')
+    try {
+      const error = await errorOf(() => socket.send('ping', 53, BLOCKED_IP))
+
+      expect(error.message).toMatch(GUARD_MESSAGE)
+      expect(blockedTargets()).toContain(`${BLOCKED_IP}:53`)
+    } finally {
+      socket.close()
+    }
+  })
+})
+
+describe('手元への接続は通る', () => {
+  let server: http.Server
+  let port: number
+
+  beforeAll(async () => {
+    server = http.createServer((_req, res) => res.end('ok'))
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    port = (server.address() as AddressInfo).port
+  })
+
+  afterAll(async () => {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+  })
+
+  function getBody(options: http.RequestOptions): Promise<string> {
+    return new Promise((resolve, reject) => {
+      http
+        .get(options, (res) => {
+          let body = ''
+          res.on('data', (chunk) => {
+            body += chunk
+          })
+          res.on('end', () => resolve(body))
+        })
+        .on('error', reject)
+    })
+  }
+
+  it('fetch で 127.0.0.1・localhost の手元のサーバーに届く', async () => {
+    const byIp = await fetch(`http://127.0.0.1:${port}/`)
+    const byName = await fetch(`http://localhost:${port}/`)
+
+    expect(await byIp.text()).toBe('ok')
+    expect(await byName.text()).toBe('ok')
+    expect(blockedTargets()).toEqual([])
+  })
+
+  it('名前解決を差し替えて手元に向けた接続は通る（サイト診断のテストのやり方）', async () => {
+    const body = await getBody({
+      host: 'maru.example.com',
+      port,
+      lookup: lookupTo('127.0.0.1'),
+      agent: false,
+    })
+
+    expect(body).toBe('ok')
+    expect(blockedTargets()).toEqual([])
+  })
+
+  it('localhost の名前解決はできる', async () => {
+    const result = await dns.promises.lookup('localhost')
+
+    expect(result.address).toMatch(/^(127\.|::1$)/)
+    expect(blockedTargets()).toEqual([])
+  })
+})
+
+describe('許可する接続先', () => {
+  it('テスト用 DB の接続先のホストを許可する', () => {
+    const hosts = allowedHostsFromEnv({
+      TEST_DATABASE_URL: 'postgres://llmo:secret@db.internal:5432/llmo_test',
+    })
+
+    expect(hosts).toContain('db.internal')
+    expect(hosts).toContain('localhost')
+  })
+
+  it('テスト用 DB の接続先がなければ、手元だけを許可する', () => {
+    expect(allowedHostsFromEnv({})).toEqual(['localhost'])
+  })
+
+  it('テスト用 DB の接続先が URL として読めなければ、エラーにする', () => {
+    expect(() => allowedHostsFromEnv({ TEST_DATABASE_URL: 'not a url' })).toThrow(
+      /TEST_DATABASE_URL/,
+    )
+  })
+})
+
+describe('止めた接続があると、テストが落ちる', () => {
+  const execFileAsync = promisify(execFile)
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  const vitestBin = path.join(
+    path.dirname(createRequire(import.meta.url).resolve('vitest/package.json')),
+    'vitest.mjs',
+  )
+
+  it('エラーを握りつぶしても、止めた行き先を出してテストが落ちる', async () => {
+    // 外側の vitest の環境変数を渡すと、内側の vitest が自分を子だと思い込むので外す
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !key.startsWith('VITEST')),
+    )
+
+    const result = await execFileAsync(
+      process.execPath,
+      [vitestBin, 'run', '--config', path.join(here, 'fixtures/vitest.config.ts')],
+      { cwd: path.join(here, 'fixtures'), env, timeout: 60_000 },
+    ).then(
+      ({ stdout, stderr }) => ({ code: 0, output: stdout + stderr }),
+      (error: { code: number; stdout: string; stderr: string }) => ({
+        code: error.code,
+        output: error.stdout + error.stderr,
+      }),
+    )
+
+    expect(result.code).not.toBe(0)
+    expect(result.output).toContain('https://blocked.example.invalid/leak')
+  }, 60_000)
+})
