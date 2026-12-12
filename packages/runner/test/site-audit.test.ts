@@ -540,6 +540,36 @@ describe('サイト診断の作成', () => {
   })
 })
 
+describe('止まった診断が残っているときの、週 1 回の作成', () => {
+  it('2 時間なにも進んでいない診断が残っていても、作る前に失敗にして、その週の診断を作る', async () => {
+    const { brand } = await seedBrand()
+    const longAgo = new Date(Date.now() - 121 * 60_000)
+    const [stuck] = await db
+      .insert(siteAudit)
+      .values({
+        brandId: brand.id,
+        trigger: 'manual',
+        mode: 'fake',
+        requestedOn: '2026-12-01',
+        domain: DOMAIN,
+        status: 'running',
+        createdAt: longAgo,
+        startedAt: longAgo,
+      })
+      .returning()
+
+    const date = '2026-12-07'
+    await createScheduledSiteAudits(db, date, () => 'fake')
+
+    const created = await db
+      .select()
+      .from(siteAudit)
+      .where(and(eq(siteAudit.brandId, brand.id), eq(siteAudit.requestedOn, date)))
+    expect(created).toHaveLength(1)
+    expect(await statusOf(stuck!.id)).toMatchObject({ status: 'failed' })
+  })
+})
+
 describe('止まった診断の回収', () => {
   it('一定時間なにも進んでいない診断を、理由付きで失敗にする', async () => {
     const { brand } = await seedBrand()
