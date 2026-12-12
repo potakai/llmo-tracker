@@ -28,9 +28,9 @@ function countingDb() {
 }
 
 describe('回収の間隔（1 時間ごと）', () => {
-  it('cron の式は、毎時 1 回（間隔 60 分）になっている', () => {
+  it('cron の式は、毎時 1 回（間隔 60 分）で、毎日・毎週の作成（0 分）と重ならない 30 分に動く', () => {
     expect(RECOVERY_INTERVAL_MINUTES).toBe(60)
-    expect(RECOVERY_CRON).toBe('0 * * * *')
+    expect(RECOVERY_CRON).toBe('30 * * * *')
   })
 
   it('取り残したものは、run は 1 時間 30 分・Google の検索は 4 時間・サイト診断は 3 時間までに閉じる', () => {

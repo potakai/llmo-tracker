@@ -18,8 +18,13 @@ import { DEFAULT_SITE_AUDIT_STALE_AFTER_MINUTES } from './site-audit/limits'
  */
 export const RECOVERY_INTERVAL_MINUTES = 60
 
-/** 毎時 0 分。3 つの回収とも同じ式を使う */
-export const RECOVERY_CRON = '0 * * * *'
+/**
+ * 毎時 30 分。3 つの回収とも同じ式を使う。
+ * 毎時 0 分にしないのは、毎日の計測（6 時）・毎週のサイト診断（月曜 5 時）の作成と重ならないようにするため。
+ * 作成の INSERT は、そのブランドで動いている run・診断があると一意制約で見送られ、あとでやり直さない。
+ * 作成の 30 分前に回収しておけば、その時点で止まったとみなせるものは、作成の前に閉じている（旧来の 10 分ごとより取りこぼしは増えうるが、0 分よりは減る）
+ */
+export const RECOVERY_CRON = '30 * * * *'
 
 /** 取り残したものが、止まってから回収で閉じるまでの最長の時間（分） */
 export const MAX_MINUTES_UNTIL_RECOVERED = {
