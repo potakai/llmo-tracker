@@ -1,7 +1,7 @@
 import { afterAll, afterEach } from 'vitest'
 import {
-  allowedHostsFromEnv,
   describeBlocked,
+  guardConfigFromEnv,
   installNetworkGuard,
   takeBlockedConnections,
 } from './network-guard'
@@ -10,7 +10,7 @@ import {
  * Vitest の setupFiles に入れる。外へのネットワーク接続を止め、止めた接続があればテストを落とす。
  * コードがエラーを握りつぶしても（失敗した run として記録するなど）、ここで落ちる
  */
-installNetworkGuard({ allowedHosts: allowedHostsFromEnv(process.env) })
+installNetworkGuard(guardConfigFromEnv(process.env))
 
 function failIfBlocked(): void {
   const blocked = takeBlockedConnections()

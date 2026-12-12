@@ -10,7 +10,7 @@ import tls from 'node:tls'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { allowedHostsFromEnv, takeBlockedConnections } from '../src/index'
+import { guardConfigFromEnv, isAllowedEndpoint, takeBlockedConnections } from '../src/index'
 
 // 実在しないドメイン（.invalid）と、文書用の IP（TEST-NET-3）。止まらなくても本物の API には届かない
 const BLOCKED_HOST = 'blocked.example.invalid'
@@ -48,9 +48,10 @@ function blockedTargets(): string[] {
   return takeBlockedConnections().map((blocked) => blocked.target)
 }
 
-/** 名前を、決めた IP に解決する（サイト診断のテストと同じやり方） */
-function lookupTo(address: string): LookupFunction {
-  return (_hostname, options, callback) => {
+/** 名前を、決めた IP に解決する（サイト診断のテストと同じやり方）。IP はそのまま返す */
+function lookupTo(target: string): LookupFunction {
+  return (hostname, options, callback) => {
+    const address = net.isIP(hostname) === 0 ? target : hostname
     const family = net.isIPv6(address) ? 6 : 4
     if (options.all) {
       ;(callback as unknown as (err: null, all: { address: string; family: number }[]) => void)(
@@ -144,6 +145,53 @@ describe('外へのネットワーク接続は止まる', () => {
   })
 })
 
+describe('許可した名前を使った抜け道も止まる', () => {
+  it('名前解決を差し替えて localhost を外の IP に向けても、つなぐ前に止まる', async () => {
+    const request = http.get({ host: 'localhost', port: 80, lookup: lookupTo(BLOCKED_IP) })
+
+    const error = await errorEventOf(request)
+
+    expect(error.message).toMatch(GUARD_MESSAGE)
+    expect(blockedTargets()).toContain(`localhost:80 → ${BLOCKED_IP}`)
+  })
+
+  it('空白の付いた数字の文字列も、Node と同じくポートとして扱って止める', async () => {
+    const socket = new net.Socket()
+    const error = await errorEventOf(socket.connect(' 443 ' as unknown as number, BLOCKED_IP))
+
+    expect(error.message).toMatch(GUARD_MESSAGE)
+    expect(blockedTargets()).toContain(`${BLOCKED_IP}: 443 `)
+  })
+
+  it('localhost でも、DNS サーバーに問い合わせる名前解決は止まる', async () => {
+    const errors = [
+      await errorOf(() => dns.promises.resolve4('localhost')),
+      await errorOf(() => dns.promises.reverse('127.0.0.1')),
+      await errorOf(() => dns.promises.lookupService('127.0.0.1', 22)),
+    ]
+
+    for (const error of errors) expect(error.message).toMatch(GUARD_MESSAGE)
+    expect(blockedTargets()).toEqual(['localhost', '127.0.0.1', '127.0.0.1'])
+  })
+
+  it('UDP で名前解決を差し替えて外の IP に向けても、送る前に止まる', async () => {
+    const socket = dgram.createSocket({
+      type: 'udp4',
+      lookup: lookupTo(BLOCKED_IP) as dgram.SocketOptions['lookup'],
+    })
+    try {
+      const error = await new Promise<Error | null>((resolve) =>
+        socket.send('ping', 53, 'localhost', (sendError) => resolve(sendError)),
+      )
+
+      expect(error?.message).toMatch(GUARD_MESSAGE)
+      expect(blockedTargets()).toContain(`localhost → ${BLOCKED_IP}`)
+    } finally {
+      socket.close()
+    }
+  })
+})
+
 describe('手元への接続は通る', () => {
   let server: http.Server
   let port: number
@@ -203,23 +251,37 @@ describe('手元への接続は通る', () => {
 })
 
 describe('許可する接続先', () => {
-  it('テスト用 DB の接続先のホストを許可する', () => {
-    const hosts = allowedHostsFromEnv({
-      TEST_DATABASE_URL: 'postgres://llmo:secret@db.internal:5432/llmo_test',
-    })
+  const configOf = (url: string) => guardConfigFromEnv({ TEST_DATABASE_URL: url })
 
-    expect(hosts).toContain('db.internal')
-    expect(hosts).toContain('localhost')
+  it('テスト用 DB は、ホストとポートの組で許可する', () => {
+    const config = configOf('postgres://llmo:secret@db.internal:6543/llmo_test')
+
+    expect(isAllowedEndpoint({ host: 'db.internal', port: 6543 }, config)).toBe(true)
+    expect(isAllowedEndpoint({ host: 'DB.internal.', port: 6543 }, config)).toBe(true)
+    expect(isAllowedEndpoint({ host: 'db.internal', port: 80 }, config)).toBe(false)
   })
 
-  it('テスト用 DB の接続先がなければ、手元だけを許可する', () => {
-    expect(allowedHostsFromEnv({})).toEqual(['localhost'])
+  it('テスト用 DB を IP で書いても許可し、ポートを省いたら 5432 とみなす', () => {
+    const ipv4 = configOf('postgres://llmo:secret@10.0.0.5/llmo_test')
+    const ipv6 = configOf('postgres://llmo:secret@[fd00::5]:5432/llmo_test')
+
+    expect(isAllowedEndpoint({ host: '10.0.0.5', port: 5432 }, ipv4)).toBe(true)
+    expect(isAllowedEndpoint({ host: '10.0.0.5', port: 443 }, ipv4)).toBe(false)
+    expect(isAllowedEndpoint({ host: 'fd00::5', port: 5432 }, ipv6)).toBe(true)
+  })
+
+  it('ループバックの IP はどのポートも許可し、それ以外は許可しない', () => {
+    const config = guardConfigFromEnv({})
+
+    expect(isAllowedEndpoint({ host: '127.0.0.1', port: 3000 }, config)).toBe(true)
+    expect(isAllowedEndpoint({ host: '::1', port: 3000 }, config)).toBe(true)
+    expect(isAllowedEndpoint({ host: '::ffff:127.0.0.1', port: 3000 }, config)).toBe(true)
+    expect(isAllowedEndpoint({ host: BLOCKED_IP, port: 443 }, config)).toBe(false)
+    expect(config.databaseEndpoint).toBeUndefined()
   })
 
   it('テスト用 DB の接続先が URL として読めなければ、エラーにする', () => {
-    expect(() => allowedHostsFromEnv({ TEST_DATABASE_URL: 'not a url' })).toThrow(
-      /TEST_DATABASE_URL/,
-    )
+    expect(() => configOf('not a url')).toThrow(/TEST_DATABASE_URL/)
   })
 })
 
