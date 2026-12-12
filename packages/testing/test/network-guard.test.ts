@@ -10,7 +10,13 @@ import tls from 'node:tls'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { guardConfigFromEnv, isAllowedEndpoint, takeBlockedConnections } from '../src/index'
+import {
+  guardConfigFromEnv,
+  installNetworkGuard,
+  isAllowedEndpoint,
+  isLoopbackAddress,
+  takeBlockedConnections,
+} from '../src/index'
 
 // 実在しないドメイン（.invalid）と、文書用の IP（TEST-NET-3）。止まらなくても本物の API には届かない
 const BLOCKED_HOST = 'blocked.example.invalid'
@@ -174,8 +180,38 @@ describe('許可した名前を使った抜け道も止まる', () => {
     expect(blockedTargets()).toEqual(['localhost', '127.0.0.1', '127.0.0.1'])
   })
 
-  it('UDP で名前解決を差し替えて外の IP に向けても、送る前に止まる', async () => {
-    const socket = dgram.createSocket({
+  it('末尾にドットを付けた 127.0.0.1. は名前として解決されるので、外の IP に向けると止まる', async () => {
+    const request = http.get({ host: '127.0.0.1.', port: 80, lookup: lookupTo(BLOCKED_IP) })
+
+    const error = await errorEventOf(request)
+
+    expect(error.message).toMatch(GUARD_MESSAGE)
+    expect(blockedTargets()).toContain(`127.0.0.1.:80 → ${BLOCKED_IP}`)
+  })
+
+  it('テスト用 DB の接続先（localhost:5432）でも、名前解決を差し替えて外に向けると止まる', async () => {
+    installNetworkGuard({ databaseEndpoint: { host: 'localhost', port: 5432 } })
+    try {
+      const socket = net.connect({ host: 'localhost', port: 5432, lookup: lookupTo(BLOCKED_IP) })
+
+      const error = await errorEventOf(socket)
+
+      expect(error.message).toMatch(GUARD_MESSAGE)
+      expect(blockedTargets()).toContain(`localhost:5432 → ${BLOCKED_IP}`)
+    } finally {
+      installNetworkGuard(guardConfigFromEnv(process.env))
+    }
+  })
+
+  it.each([
+    ['createSocket', (options: dgram.SocketOptions) => dgram.createSocket(options)],
+    [
+      'new dgram.Socket',
+      (options: dgram.SocketOptions) =>
+        new (dgram.Socket as unknown as new (o: dgram.SocketOptions) => dgram.Socket)(options),
+    ],
+  ])('UDP（%s）で名前解決を差し替えて外の IP に向けても、送る前に止まる', async (_, create) => {
+    const socket = create({
       type: 'udp4',
       lookup: lookupTo(BLOCKED_IP) as dgram.SocketOptions['lookup'],
     })
@@ -242,10 +278,21 @@ describe('手元への接続は通る', () => {
     expect(blockedTargets()).toEqual([])
   })
 
-  it('localhost の名前解決はできる', async () => {
-    const result = await dns.promises.lookup('localhost')
+  it('localhost の名前解決は、OS に問い合わせずループバックを返す', async () => {
+    const one = await dns.promises.lookup('localhost')
+    const all = await dns.promises.lookup('localhost.', { all: true })
+    const ipv6 = await dns.promises.lookup('localhost', { family: 6 })
+    const byCallback = await new Promise<string>((resolve, reject) =>
+      dns.lookup('localhost', 4, (error, address) => (error ? reject(error) : resolve(address))),
+    )
 
-    expect(result.address).toMatch(/^(127\.|::1$)/)
+    expect(one).toEqual({ address: '127.0.0.1', family: 4 })
+    expect(all).toEqual([
+      { address: '127.0.0.1', family: 4 },
+      { address: '::1', family: 6 },
+    ])
+    expect(ipv6).toEqual({ address: '::1', family: 6 })
+    expect(byCallback).toBe('127.0.0.1')
     expect(blockedTargets()).toEqual([])
   })
 })
@@ -278,6 +325,21 @@ describe('許可する接続先', () => {
     expect(isAllowedEndpoint({ host: '::ffff:127.0.0.1', port: 3000 }, config)).toBe(true)
     expect(isAllowedEndpoint({ host: BLOCKED_IP, port: 443 }, config)).toBe(false)
     expect(config.databaseEndpoint).toBeUndefined()
+  })
+
+  it('IPv6 のループバックは、どの書き方でもループバックとみなす', () => {
+    for (const address of ['::1', '0::1', '[::1]', '::ffff:127.0.0.1', '::ffff:7f00:1']) {
+      expect(isLoopbackAddress(address), address).toBe(true)
+    }
+    for (const address of ['127.0.0.1.', '::2', '::ffff:7f00:1.', 'localhost', BLOCKED_IP]) {
+      expect(isLoopbackAddress(address), address).toBe(false)
+    }
+  })
+
+  it('テスト用 DB を IPv6 で書いたときは、書き方が違っても同じアドレスなら許可する', () => {
+    const config = configOf('postgres://llmo:secret@[fd00:0:0::5]:5432/llmo_test')
+
+    expect(isAllowedEndpoint({ host: 'fd00::5', port: 5432 }, config)).toBe(true)
   })
 
   it('テスト用 DB の接続先が URL として読めなければ、エラーにする', () => {

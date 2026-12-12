@@ -63,7 +63,7 @@ export function guardConfigFromEnv(env: Record<string, string | undefined>): Net
   }
   const url = new URL(databaseUrl)
   const port = url.port ? Number(url.port) : POSTGRES_DEFAULT_PORT
-  return { databaseEndpoint: { host: normalizeHost(url.hostname), port } }
+  return { databaseEndpoint: { host: stripBrackets(url.hostname), port } }
 }
 
 /** 止めた接続を返して、記録を空にする */
@@ -92,27 +92,52 @@ export class NetworkBlockedError extends Error {
   }
 }
 
-function normalizeHost(host: string): string {
-  return host
-    .toLowerCase()
-    .replace(/^\[|\]$/g, '')
-    .replace(/\.$/, '')
+/** URL の IPv6 の [] を外す */
+function stripBrackets(host: string): string {
+  return host.replace(/^\[(.*)\]$/, '$1')
 }
 
-/** ループバック（127.0.0.0/8・::1・IPv4 射影の 127.x） */
+/** 名前を比べる形にする（大文字小文字と、末尾のドットを無視する）。IP には使わない */
+function normalizeName(host: string): string {
+  return host.toLowerCase().replace(/\.$/, '')
+}
+
+type IpFamily = 'ipv4' | 'ipv6'
+
+/** Node が IP として扱う文字列か（'127.0.0.1.' のような末尾のドット付きは名前として解決される） */
+function ipFamilyOf(host: string): IpFamily | undefined {
+  const version = net.isIP(stripBrackets(host))
+  if (version === 4) return 'ipv4'
+  if (version === 6) return 'ipv6'
+  return undefined
+}
+
+const LOOPBACK = new net.BlockList()
+LOOPBACK.addSubnet('127.0.0.0', 8, 'ipv4')
+LOOPBACK.addAddress('::1', 'ipv6')
+LOOPBACK.addSubnet('::ffff:127.0.0.0', 104, 'ipv6')
+
+/** ループバック（127.0.0.0/8・::1・IPv4 射影の 127.x）。IPv6 はどの書き方でも判定する */
 export function isLoopbackAddress(address: string): boolean {
-  const host = normalizeHost(address)
-  if (net.isIPv4(host)) return host.startsWith('127.')
-  if (!net.isIPv6(host)) return false
-  if (host === '::1' || host === '0:0:0:0:0:0:0:1') return true
-  const mapped = host.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)
-  return mapped?.[1]?.startsWith('127.') ?? false
+  const family = ipFamilyOf(address)
+  return family !== undefined && LOOPBACK.check(stripBrackets(address), family)
+}
+
+/** 同じ接続先か。IP は書き方の違い（fd00::5 と fd00:0::5 など）を無視して比べる */
+function isSameHost(a: string, b: string): boolean {
+  const family = ipFamilyOf(a)
+  if (family === undefined)
+    return ipFamilyOf(b) === undefined && normalizeName(a) === normalizeName(b)
+  if (ipFamilyOf(b) !== family) return false
+  const list = new net.BlockList()
+  list.addAddress(stripBrackets(a), family)
+  return list.check(stripBrackets(b), family)
 }
 
 function isDatabaseEndpoint(endpoint: Endpoint, config: NetworkGuardConfig): boolean {
   const database = config.databaseEndpoint
   if (!database) return false
-  return database.host === normalizeHost(endpoint.host) && database.port === endpoint.port
+  return database.port === endpoint.port && isSameHost(database.host, endpoint.host)
 }
 
 /** 名前解決なしで通してよい行き先か（ループバックの IP か、テスト用 DB の接続先） */
@@ -120,10 +145,15 @@ export function isAllowedEndpoint(endpoint: Endpoint, config: NetworkGuardConfig
   return isLoopbackAddress(endpoint.host) || isDatabaseEndpoint(endpoint, config)
 }
 
+function isLocalhostName(host: string): boolean {
+  return ipFamilyOf(host) === undefined && normalizeName(host) === LOCAL_HOSTNAME
+}
+
 /** 名前でつないでよいか。解決した先は、つなぐ前にループバックかを確かめる */
 function isAllowedName(host: string): boolean {
-  const normalized = normalizeHost(host)
-  return normalized === LOCAL_HOSTNAME || normalized === currentConfig().databaseEndpoint?.host
+  const databaseHost = currentConfig().databaseEndpoint?.host
+  if (ipFamilyOf(host) !== undefined) return false
+  return isLocalhostName(host) || (databaseHost !== undefined && isSameHost(databaseHost, host))
 }
 
 function block(blocked: BlockedConnection): NetworkBlockedError {
@@ -237,15 +267,23 @@ function decideOptions(options: ConnectOptions, rest: unknown[]): ConnectDecisio
   const host = options.host ?? LOCAL_HOSTNAME
   const target = `${host}:${options.port ?? ''}`
   const endpoint = { host, port: Number(options.port) }
-  if (isAllowedEndpoint(endpoint, currentConfig())) return { kind: 'allow' }
-  const isName = net.isIP(normalizeHost(host)) === 0
+  const config = currentConfig()
+  const blocked = (): ConnectDecision => ({ kind: 'block', error: block({ target, via: 'net' }) })
+  if (ipFamilyOf(host) !== undefined) {
+    return isAllowedEndpoint(endpoint, config) ? { kind: 'allow' } : blocked()
+  }
+  // 名前で書いたテスト用 DB（Docker のサービス名など）は、OS の名前解決の結果を信じて通す。
+  // localhost は名前解決をこちらで答える（下の包みを通る）
+  if (isDatabaseEndpoint(endpoint, config) && !options.lookup && !isLocalhostName(host)) {
+    return { kind: 'allow' }
+  }
   // 許可した名前か、名前解決を差し替えている（サイト診断のテストが手元のサーバーに向けるやり方）ときは、
   // 解決した先で確かめる。それ以外は名前解決もせずに止める
-  if (isName && (isAllowedName(host) || options.lookup)) {
+  if (isAllowedName(host) || options.lookup) {
     const lookup = guardResolvedAddresses(options.lookup ?? currentDnsLookup, () => target, 'net')
     return { kind: 'rewrite', args: [{ ...options, lookup }, ...rest] }
   }
-  return { kind: 'block', error: block({ target, via: 'net' }) }
+  return blocked()
 }
 
 function copyArrayWithSymbols(source: unknown[], items: unknown[]): unknown[] {
@@ -301,7 +339,7 @@ function guardDns(): void {
   ] as const
   for (const { target, style } of targets) {
     for (const name of QUERY_METHODS) wrapDnsMethod(target, name, style, () => false)
-    // lookup は OS の名前解決（hosts ファイルを見る）。IP をそのまま渡すと問い合わせはしない
+    // lookup は OS の名前解決。IP をそのまま渡すと問い合わせはしない。localhost は OS に聞かずに答える
     wrapDnsMethod(target, 'lookup', style, (host) => isAllowedName(host) || net.isIP(host) !== 0)
   }
 }
@@ -316,6 +354,7 @@ function wrapDnsMethod(
   if (typeof original !== 'function') return
   const guarded = function (this: unknown, ...args: unknown[]) {
     const host = String(args[0])
+    if (name === 'lookup' && isLocalhostName(host)) return answerLocalhost(style, args.slice(1))
     if (isAllowed(host)) return (original as AnyFunction).apply(this, args)
     const error = block({ target: host, via: 'dns' })
     if (style === 'promise') return Promise.reject(error)
@@ -326,27 +365,76 @@ function wrapDnsMethod(
   Object.defineProperty(target, name, { value: guarded, writable: true, configurable: true })
 }
 
+const LOCALHOST_ADDRESSES = [
+  { address: '127.0.0.1', family: 4 },
+  { address: '::1', family: 6 },
+] as const
+
+/**
+ * localhost を OS に問い合わせずに解決する（hosts ファイルや OS の設定次第で DNS に問い合わせることがあるため）。
+ * lookup(hostname, [options | family], [callback]) の形に合わせて返す
+ */
+function answerLocalhost(style: 'callback' | 'promise', rest: unknown[]): unknown {
+  const options = typeof rest[0] === 'function' ? undefined : rest[0]
+  const family = familyOf(
+    typeof options === 'object' && options ? (options as { family?: unknown }).family : options,
+  )
+  const all =
+    typeof options === 'object' && options !== null && (options as { all?: unknown }).all === true
+  const addresses = LOCALHOST_ADDRESSES.filter((a) => family === 0 || a.family === family).map(
+    (a) => ({ ...a }),
+  )
+  const [first] = addresses as [{ address: string; family: number }]
+  if (style === 'promise') return Promise.resolve(all ? addresses : first)
+  const callback = rest.findLast((arg) => typeof arg === 'function') as AnyFunction | undefined
+  if (!callback) return undefined
+  if (all) process.nextTick(callback, null, addresses)
+  else process.nextTick(callback, null, first.address, first.family)
+  return undefined
+}
+
+function familyOf(value: unknown): 0 | 4 | 6 {
+  if (value === 4 || value === 'IPv4') return 4
+  if (value === 6 || value === 'IPv6') return 6
+  return 0
+}
+
 // ---- UDP ----
 
-function guardUdp(): void {
-  const originalCreateSocket = dgram.createSocket
-  // 送り先の名前解決を包み、解決した先（IP を書いた場合もここを通る）がループバックかを確かめる
-  const guardedCreateSocket = (
-    typeOrOptions: dgram.SocketType | dgram.SocketOptions,
-    listener?: (msg: Buffer, rinfo: dgram.RemoteInfo) => void,
-  ) => {
-    const options = typeof typeOrOptions === 'string' ? { type: typeOrOptions } : typeOrOptions
-    const lookup = guardResolvedAddresses(
-      (options.lookup as LookupFunction | undefined) ?? currentDnsLookup,
-      (hostname) => hostname,
-      'udp',
-      isAllowedUdpAddress,
-    )
-    return originalCreateSocket({ ...options, lookup } as dgram.SocketOptions, listener)
-  }
-  dgram.createSocket = guardedCreateSocket as typeof dgram.createSocket
+/** 送り先の名前解決を包み、解決した先（IP を書いた場合もここを通る）を確かめる */
+function guardUdpOptions(
+  typeOrOptions: dgram.SocketType | dgram.SocketOptions,
+): dgram.SocketOptions {
+  const options = typeof typeOrOptions === 'string' ? { type: typeOrOptions } : typeOrOptions
+  const lookup = guardResolvedAddresses(
+    (options.lookup as LookupFunction | undefined) ?? currentDnsLookup,
+    (hostname) => hostname,
+    'udp',
+    isAllowedUdpAddress,
+  )
+  return { ...options, lookup } as dgram.SocketOptions
+}
 
-  // new dgram.Socket() で作った場合にも、書いた送り先は確かめる
+type UdpListener = (msg: Buffer, rinfo: dgram.RemoteInfo) => void
+
+function guardUdp(): void {
+  // createSocket と new dgram.Socket() の両方を包む
+  const OriginalSocket = dgram.Socket as unknown as new (
+    options: dgram.SocketOptions,
+    listener?: UdpListener,
+  ) => dgram.Socket
+  // new で呼ばれるので、アロー関数にはできない
+  function GuardedSocket(
+    typeOrOptions: dgram.SocketType | dgram.SocketOptions,
+    listener?: UdpListener,
+  ): dgram.Socket {
+    return new OriginalSocket(guardUdpOptions(typeOrOptions), listener)
+  }
+  GuardedSocket.prototype = OriginalSocket.prototype
+  dgram.Socket = GuardedSocket as unknown as typeof dgram.Socket
+  dgram.createSocket = GuardedSocket as unknown as typeof dgram.createSocket
+
+  // 書いた送り先は、送る前にも確かめる（エラーをその場で投げる）
   const originalSend = dgram.Socket.prototype.send
   const originalConnect = dgram.Socket.prototype.connect
   // send(msg, [offset, length,] port, [address,] cb)。msg 以外で文字列になるのは address だけ
@@ -375,6 +463,6 @@ function isAllowedUdpAddress(address: string): boolean {
 /** 書いた送り先が、ループバックの IP か localhost か（address を省くと localhost に送る） */
 function assertUdpAllowed(address: string | undefined, port: unknown): void {
   if (address === undefined || isLoopbackAddress(address)) return
-  if (normalizeHost(address) === LOCAL_HOSTNAME) return
+  if (isLocalhostName(address)) return
   throw block({ target: `${address}:${String(port ?? '')}`, via: 'udp' })
 }
