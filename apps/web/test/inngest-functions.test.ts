@@ -32,9 +32,9 @@ async function stepNamesOf(id: string): Promise<string[]> {
 }
 
 describe('止まった run と、Google の検索の回収', () => {
-  it('run の回収と Google の検索の回収は別の関数で、どちらも 10 分ごとに動く（片方のリトライが尽きても、もう片方は動く）', () => {
-    expect(internals('recover-stale-runs').opts.triggers).toEqual([{ cron: '*/10 * * * *' }])
-    expect(internals('recover-stale-serp').opts.triggers).toEqual([{ cron: '*/10 * * * *' }])
+  it('run の回収と Google の検索の回収は別の関数で、どちらも 1 時間ごとに動く（片方のリトライが尽きても、もう片方は動く）', () => {
+    expect(internals('recover-stale-runs').opts.triggers).toEqual([{ cron: '0 * * * *' }])
+    expect(internals('recover-stale-serp').opts.triggers).toEqual([{ cron: '0 * * * *' }])
   })
 
   it('run の回収は Google の検索を回収せず、Google の検索の回収は run を回収しない', async () => {
@@ -44,11 +44,11 @@ describe('止まった run と、Google の検索の回収', () => {
 })
 
 describe('サイト診断', () => {
-  it('週 1 回（月曜 5 時、日本時間）の診断と、30 分ごとの回収を登録している', () => {
+  it('週 1 回（月曜 5 時、日本時間）の診断と、1 時間ごとの回収を登録している', () => {
     expect(internals('site-audit-weekly').opts.triggers).toEqual([
       { cron: 'TZ=Asia/Tokyo 0 5 * * 1' },
     ])
-    expect(internals('recover-stale-site-audits').opts.triggers).toEqual([{ cron: '*/30 * * * *' }])
+    expect(internals('recover-stale-site-audits').opts.triggers).toEqual([{ cron: '0 * * * *' }])
     expect(internals('execute-site-audit').opts.triggers).toEqual([
       expect.objectContaining({ event: 'site-audit/requested' }),
     ])
