@@ -1,9 +1,8 @@
 import { afterAll, afterEach } from 'vitest'
 import {
-  describeBlocked,
+  assertNoBlockedConnections,
   guardConfigFromEnv,
   installNetworkGuard,
-  takeBlockedConnections,
 } from './network-guard'
 
 /**
@@ -12,10 +11,5 @@ import {
  */
 installNetworkGuard(guardConfigFromEnv(process.env))
 
-function failIfBlocked(): void {
-  const blocked = takeBlockedConnections()
-  if (blocked.length > 0) throw new Error(describeBlocked(blocked))
-}
-
-afterEach(failIfBlocked)
-afterAll(failIfBlocked)
+afterEach(assertNoBlockedConnections)
+afterAll(assertNoBlockedConnections)

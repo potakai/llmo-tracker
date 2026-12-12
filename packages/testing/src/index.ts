@@ -1,4 +1,5 @@
 export {
+  assertNoBlockedConnections,
   type BlockedConnection,
   describeBlocked,
   type Endpoint,

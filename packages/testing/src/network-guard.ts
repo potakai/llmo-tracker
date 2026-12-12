@@ -54,7 +54,7 @@ function currentConfig(): NetworkGuardConfig {
   return state()?.config ?? {}
 }
 
-/** 環境変数から作る。テスト用 DB は TEST_DATABASE_URL */
+/** 環境変数から作る。テスト用 DB は TEST_DATABASE_URL（ポートがなければ postgres.js と同じく PGPORT、なければ 5432） */
 export function guardConfigFromEnv(env: Record<string, string | undefined>): NetworkGuardConfig {
   const databaseUrl = env.TEST_DATABASE_URL
   if (!databaseUrl) return {}
@@ -62,7 +62,7 @@ export function guardConfigFromEnv(env: Record<string, string | undefined>): Net
     throw new Error('TEST_DATABASE_URL が URL として読めません（ルートの .env を確認）')
   }
   const url = new URL(databaseUrl)
-  const port = url.port ? Number(url.port) : POSTGRES_DEFAULT_PORT
+  const port = Number(url.port || env.PGPORT || POSTGRES_DEFAULT_PORT)
   return { databaseEndpoint: { host: stripBrackets(url.hostname), port } }
 }
 
@@ -72,6 +72,12 @@ export function takeBlockedConnections(): BlockedConnection[] {
   if (!current) return []
   setState({ ...current, blocked: [] })
   return [...current.blocked]
+}
+
+/** 止めた接続が残っていれば、行き先を出してエラーにする（記録は空にする） */
+export function assertNoBlockedConnections(): void {
+  const blocked = takeBlockedConnections()
+  if (blocked.length > 0) throw new Error(describeBlocked(blocked))
 }
 
 /** テストを落とすときのメッセージ */
@@ -264,7 +270,8 @@ function decideConnect(args: unknown[]): ConnectDecision {
 function decideOptions(options: ConnectOptions, rest: unknown[]): ConnectDecision {
   // Unix ソケット・名前付きパイプ（手元のプロセス間通信）。Node は path があればそちらを使う
   if (options.path) return { kind: 'allow' }
-  const host = options.host ?? LOCAL_HOSTNAME
+  // Node は空文字の host も localhost とみなす
+  const host = options.host || LOCAL_HOSTNAME
   const target = `${host}:${options.port ?? ''}`
   const endpoint = { host, port: Number(options.port) }
   const config = currentConfig()

@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
+  assertNoBlockedConnections,
   guardConfigFromEnv,
   installNetworkGuard,
   isAllowedEndpoint,
@@ -266,6 +267,18 @@ describe('手元への接続は通る', () => {
     expect(blockedTargets()).toEqual([])
   })
 
+  it('host を空文字にした接続は、Node と同じく localhost とみなして通す', async () => {
+    const socket = net.connect({ host: '', port })
+
+    await new Promise<void>((resolve, reject) => {
+      socket.on('connect', resolve)
+      socket.on('error', reject)
+    })
+    socket.destroy()
+
+    expect(blockedTargets()).toEqual([])
+  })
+
   it('名前解決を差し替えて手元に向けた接続は通る（サイト診断のテストのやり方）', async () => {
     const body = await getBody({
       host: 'maru.example.com',
@@ -342,12 +355,29 @@ describe('許可する接続先', () => {
     expect(isAllowedEndpoint({ host: 'fd00::5', port: 5432 }, config)).toBe(true)
   })
 
+  it('URL にポートがなければ、ドライバーと同じく PGPORT を使う', () => {
+    const config = guardConfigFromEnv({
+      TEST_DATABASE_URL: 'postgres://llmo:secret@db.internal/llmo_test',
+      PGPORT: '6543',
+    })
+
+    expect(isAllowedEndpoint({ host: 'db.internal', port: 6543 }, config)).toBe(true)
+    expect(isAllowedEndpoint({ host: 'db.internal', port: 5432 }, config)).toBe(false)
+  })
+
   it('テスト用 DB の接続先が URL として読めなければ、エラーにする', () => {
     expect(() => configOf('not a url')).toThrow(/TEST_DATABASE_URL/)
   })
 })
 
 describe('止めた接続があると、テストが落ちる', () => {
+  it('止めた接続が残っていれば、行き先を出してエラーにする（globalSetup で使う）', async () => {
+    await fetch(BLOCKED_URL).catch(() => undefined)
+
+    expect(() => assertNoBlockedConnections()).toThrow(BLOCKED_URL)
+    expect(() => assertNoBlockedConnections()).not.toThrow()
+  })
+
   const execFileAsync = promisify(execFile)
   const here = path.dirname(fileURLToPath(import.meta.url))
   const vitestBin = path.join(
