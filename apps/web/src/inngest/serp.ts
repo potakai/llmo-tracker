@@ -3,6 +3,7 @@ import {
   collectSerpResults,
   giveUpSerpTasks,
   postSerpTasks,
+  RECOVERY_CRON,
   recoverStaleSerpResults,
   type SerpDeps,
   tokyoDate,
@@ -98,13 +99,13 @@ export const serpDailyFunction = inngest.createFunction(
 )
 
 /**
- * Google の検索の行の回収（10 分ごと）。作ってから 3 時間（DEFAULT_SERP_STALE_AFTER_MINUTES）を過ぎても
+ * Google の検索の行の回収（1 時間ごと。間隔は packages/runner/src/recovery-schedule.ts）。作ってから 3 時間（DEFAULT_SERP_STALE_AFTER_MINUTES）を過ぎても
  * pending の行を、理由付きで failed にする（頼み直しはしない）。serp-daily は 2 時間で自分の行を閉じるので、
  * ここで拾うのは、ジョブが取り消された・落ちた・onFailure が失敗したなどで残った行だけ。
  * run の回収（recover-stale-runs）とは別の関数にして、片方のリトライが尽きても、もう片方は動くようにしている
  */
 export const recoverStaleSerpFunction = inngest.createFunction(
-  { id: 'recover-stale-serp', triggers: [{ cron: '*/10 * * * *' }] },
+  { id: 'recover-stale-serp', triggers: [{ cron: RECOVERY_CRON }] },
   async ({ step, logger }) => {
     const recovered = await step.run('recover-stale-serp', () => recoverStaleSerpResults(db))
     if (recovered > 0) {

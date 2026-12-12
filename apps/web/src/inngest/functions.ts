@@ -4,6 +4,7 @@ import {
   dbNow,
   executeRunSlice,
   pruneExternalApiCalls,
+  RECOVERY_CRON,
   RunNotFoundError,
   recoverStaleRuns,
   tokyoDate,
@@ -101,12 +102,12 @@ export const dailyRunsFunction = inngest.createFunction(
 )
 
 /**
- * 止まった run の回収（10 分ごと）。30 分なにも進んでいない queued / running の run を終わらせる。
+ * 止まった run の回収（1 時間ごと。間隔は packages/runner/src/recovery-schedule.ts）。30 分なにも進んでいない queued / running の run を終わらせる。
  * ジョブが落ちた・イベントを送る前に失敗したなどで残った run が、次の実行を止め続けないようにする。
  * Google の検索の行の回収は、別の関数（recover-stale-serp）にしている（片方のリトライが尽きても、もう片方は動く）
  */
 export const recoverStaleRunsFunction = inngest.createFunction(
-  { id: 'recover-stale-runs', triggers: [{ cron: '*/10 * * * *' }] },
+  { id: 'recover-stale-runs', triggers: [{ cron: RECOVERY_CRON }] },
   async ({ step, logger }) => {
     const recovered = await step.run('recover-stale-runs', () => recoverStaleRuns(db))
     if (recovered.length > 0) logger.warn('止まっていた run を終わらせました', { recovered })
