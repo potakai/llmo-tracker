@@ -2,6 +2,7 @@ import { brand as brandTable, type Db, organization, siteAudit } from '@llmo/db'
 import type { SiteMode } from '@llmo/site'
 import { and, eq, isNotNull } from 'drizzle-orm'
 import { isDemoMetadata } from '../scheduled-brands'
+import { recoverStaleSiteAudits } from './finish'
 
 export class SiteAuditAlreadyActiveError extends Error {
   constructor() {
@@ -66,13 +67,17 @@ export type WeeklySiteAuditsResult = {
 
 /**
  * 週 1 回の自動の診断を作る。対象は、ドメインを登録していて、自動計測がオンのブランド（デモ組織は除く）。
- * 何度呼んでも、1 ブランド 1 日 1 つ（DB の一意制約）。実行中の診断があるブランドは作らない
+ * 何度呼んでも、1 ブランド 1 日 1 つ（DB の一意制約）。実行中の診断があるブランドは作らない。
+ *
+ * 作る前に、止まった診断を回収する。回収のジョブは 1 時間ごとなので、止まった診断が残っていると、
+ * そのブランドの今週の診断が一意制約で見送られ、あとで作り直されないため
  */
 export async function createScheduledSiteAudits(
   db: Db,
   date: string,
   modeFor: (organizationId: string) => SiteMode,
 ): Promise<WeeklySiteAuditsResult> {
+  await recoverStaleSiteAudits(db)
   const brands = await db
     .select({
       id: brandTable.id,

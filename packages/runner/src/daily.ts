@@ -2,6 +2,7 @@ import { type Db, run as runTable } from '@llmo/db'
 import { and, eq } from 'drizzle-orm'
 import { cancelScheduledRunsOfDisabledBrands } from './cancel-run'
 import { createScheduledRun } from './create-run'
+import { recoverStaleRuns } from './recover'
 import { listScheduledBrands } from './scheduled-brands'
 
 export { isDemoMetadata } from './scheduled-brands'
@@ -25,8 +26,11 @@ export type DailyRunsResult = {
  * - 自動計測をオフにしたブランド（schedule_enabled = false）は対象外。手動の計測はオフでもできる
  * - デモ組織は対象外（閲覧専用で、計測すると費用がかかるため）
  * - 何度呼んでも、1 ブランド 1 日 1 つ（DB の一意制約）。ジョブがリトライされても重複しない
+ * - 作る前に、止まった run を回収する。回収のジョブは 1 時間ごとなので、止まった run が残っていると、
+ *   そのブランドのその日の run が「同時に動く run は 1 つまで」で見送られ、あとで作り直されないため
  */
 export async function createDailyRuns(db: Db, date: string): Promise<DailyRunsResult> {
+  await recoverStaleRuns(db)
   const brands = await listScheduledBrands(db)
 
   const result: DailyRunsResult = { created: [], skipped: 0, toDispatch: [], cancelled: [] }

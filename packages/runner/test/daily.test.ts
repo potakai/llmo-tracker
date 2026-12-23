@@ -80,6 +80,24 @@ describe('createDailyRuns', () => {
   })
 })
 
+describe('止まった run が残っているときの、毎日の作成', () => {
+  it('30 分なにも進んでいない run が残っていても、作る前に終わらせて、その日の run を作る', async () => {
+    const { brand } = await seedBrand()
+    const stuck = await createManualRun(db, brand.id)
+    const longAgo = new Date(Date.now() - 31 * 60_000)
+    await db
+      .update(run)
+      .set({ status: 'running', createdAt: longAgo, startedAt: longAgo })
+      .where(eq(run.id, stuck.id))
+
+    const result = await createDailyRuns(db, nextDate())
+
+    expect(result.created.map((c) => c.brandId)).toContain(brand.id)
+    const [closed] = await db.select().from(run).where(eq(run.id, stuck.id))
+    expect(closed?.status).toBe('failed')
+  })
+})
+
 describe('isDemoMetadata', () => {
   it('{"demo":true} のときだけ true。壊れた JSON でも落ちない', () => {
     expect(isDemoMetadata(JSON.stringify({ demo: true }))).toBe(true)

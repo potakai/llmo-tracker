@@ -4,6 +4,7 @@ import {
   createScheduledSiteAudits,
   finishSiteAudit,
   prepareOrFail,
+  RECOVERY_CRON,
   recoverStaleSiteAudits,
   SiteAuditNotFoundError,
   tokyoDate,
@@ -90,9 +91,12 @@ export const siteAuditWeeklyFunction = inngest.createFunction(
   },
 )
 
-/** 止まったサイト診断の回収（30 分ごと）。2 時間なにも進んでいない診断を、理由付きで失敗にする */
+/**
+ * 止まったサイト診断の回収（1 時間ごと。間隔は packages/runner/src/recovery-schedule.ts）。
+ * 2 時間なにも進んでいない診断を、理由付きで失敗にする
+ */
 export const recoverStaleSiteAuditsFunction = inngest.createFunction(
-  { id: 'recover-stale-site-audits', triggers: [{ cron: '*/30 * * * *' }] },
+  { id: 'recover-stale-site-audits', triggers: [{ cron: RECOVERY_CRON }] },
   async ({ step, logger }) => {
     const recovered = await step.run('recover', () => recoverStaleSiteAudits(db))
     if (recovered > 0) logger.warn('止まっていたサイト診断を終わらせました', { recovered })
