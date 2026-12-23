@@ -8,7 +8,14 @@ import { errors } from '../errors'
 import { getBrandHints } from '../queries/hints'
 import { getBrandMetrics } from '../queries/metrics'
 import { getSerpComparison } from '../queries/serp'
-import { brandParams, createBrandInput, metricsQuery } from '../schemas/brand'
+import { getSerpKeywordDetail } from '../queries/serp-keyword'
+import {
+  brandParams,
+  createBrandInput,
+  keywordDetailQuery,
+  metricsQuery,
+  promptParams,
+} from '../schemas/brand'
 import { validate } from '../validator'
 
 /** 組織の中のブランドを1件取る。他の組織のものなら 404 */
@@ -121,3 +128,23 @@ export const brandRoutes = new Hono<OrgEnv>()
       }),
     )
   })
+
+  // Google との比較のキーワード 1 つの詳細：順位と言及率の推移、AI による概要の割合、直近の上位 10 件
+  .get(
+    '/:brandId/serp/:promptId',
+    validate('param', promptParams),
+    validate('query', keywordDetailQuery),
+    async (c) => {
+      const { brandId, promptId } = c.req.valid('param')
+      const { days } = c.req.valid('query')
+      const organizationId = c.var.organizationId
+      await findBrandInOrg(organizationId, brandId)
+      const detail = await getSerpKeywordDetail(organizationId, brandId, promptId, {
+        serpMode: (await loadSerpPolicy(organizationId)).modeFor(organizationId),
+        llmMode: c.var.llmMode,
+        days,
+      })
+      if (!detail) throw errors.notFound('キーワード')
+      return c.json(detail)
+    },
+  )

@@ -8,6 +8,7 @@ import { loadBrandForPage } from '@/server/brand-page'
 import { getSerpComparison, type SerpComparisonRow, type SerpRow } from '@/server/queries/serp'
 import { MAX_ACTIVE_PROMPTS } from '@/server/schemas/brand'
 import { CitedDomains } from './cited-domains'
+import { GoogleAiGap } from './google-ai-gap'
 import { PeopleAlsoAsk } from './people-also-ask'
 import { SerpFeaturesTable } from './serp-features-table'
 
@@ -64,10 +65,17 @@ export default async function GooglePage({ params }: { params: Promise<{ brandId
       ) : (
         <>
           <ComparisonTable
+            brandId={brand.id}
             rows={rows}
             competitors={brand.competitors}
             brandDomain={brand.domain}
             recentDays={recentDays}
+          />
+          <GoogleAiGap
+            brandId={brand.id}
+            rows={rows}
+            brandDomain={brand.domain}
+            windowDays={windowDays}
           />
           <CitedDomains
             domains={citedDomains}
@@ -138,6 +146,7 @@ function DomainNotice(props: {
 }
 
 function ComparisonTable(props: {
+  brandId: string
   rows: SerpComparisonRow[]
   competitors: Competitor[]
   brandDomain: string | null
@@ -175,8 +184,13 @@ function ComparisonTable(props: {
         <tbody className="divide-y divide-rule">
           {rows.map((row) => (
             <tr key={row.promptId}>
-              <td className="px-4 py-2">
-                {row.text}
+              <td className="min-w-40 px-4 py-2">
+                <Link
+                  href={`/app/brands/${props.brandId}/google/${row.promptId}`}
+                  className="underline underline-offset-4"
+                >
+                  {row.text}
+                </Link>
                 {row.serp && (
                   <span className="num block text-xs text-ink-soft">
                     {row.serp.searchedOn} の検索結果

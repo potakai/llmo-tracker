@@ -257,6 +257,52 @@ test.describe('デモアカウントでログイン済み', () => {
     await expect(page.getByText('デモでは質問を追加できません')).toBeVisible()
   })
 
+  test('デモで、一覧からキーワードの詳細を開ける（順位と言及率の推移・その日の検索結果）', async ({
+    page,
+  }) => {
+    await page.goto('/app')
+    await page.getByRole('link', { name: 'Google との比較' }).click()
+    await expect(page).toHaveURL(/\/google$/)
+
+    // Google と AI のずれ：4 つに分けて出す
+    await expect(page.getByRole('heading', { name: 'Google と AI のずれ' })).toBeVisible()
+    for (const title of [
+      'Google 上位・AI でも言及',
+      'Google 上位・AI では言及なし',
+      'Google 圏外・AI では言及',
+      'どちらもなし',
+    ]) {
+      await expect(page.getByRole('region', { name: title })).toBeVisible()
+    }
+
+    const table = page.getByRole('table', { name: 'Google との比較' })
+    await table.getByRole('link', { name: '会計ソフト おすすめ 中小企業' }).click()
+    await expect(page).toHaveURL(/\/google\/[0-9a-f-]+$/)
+    await expect(
+      page.getByRole('heading', { name: '「会計ソフト おすすめ 中小企業」' }),
+    ).toBeVisible()
+    await expect(
+      page.getByRole('heading', { name: /Google の順位と、AI での言及率の推移（直近30日）/ }),
+    ).toBeVisible()
+    // デモには 30 日分の検索結果があるので、AI による概要が出た日の割合が出る
+    await expect(page.getByText(/検索した 30 日のうち \d+ 日/)).toBeVisible()
+    const top = page.getByRole('table', { name: '検索結果の上位10件' })
+    await expect(top.locator('tbody tr')).toHaveCount(10)
+    await expect(
+      page.getByRole('heading', { name: 'Google の AI による概要', exact: true }),
+    ).toBeVisible()
+
+    // 90 日に切り替えられる
+    await page.getByRole('link', { name: '90日' }).click()
+    await expect(page).toHaveURL(/days=90/)
+    await expect(
+      page.getByRole('heading', { name: /Google の順位と、AI での言及率の推移（直近90日）/ }),
+    ).toBeVisible()
+
+    await page.getByRole('link', { name: 'Google との比較に戻る' }).click()
+    await expect(page).toHaveURL(/\/google$/)
+  })
+
   test('「サイト診断」タブで、サイト全体の項目・前回からの変化・ページごとの結果が見られる', async ({
     page,
   }) => {
