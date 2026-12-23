@@ -151,6 +151,38 @@ describe('parseSerpFeatures', () => {
     expect(parsed.peopleAlsoAsk).toEqual([])
   })
 
+  it('とても多い要素（15 万件）の結果でも落ちない', () => {
+    const many = Array.from({ length: 150_000 }, (_, i) => ({
+      type: 'people_also_ask_element',
+      title: `質問${i % 3}`,
+      expanded_element: [{ domain: `s${i % 2}.example` }],
+    }))
+    const parsed = parseSerpFeatures({ items: [{ type: 'people_also_ask', items: many }] })
+    expect(parsed.peopleAlsoAsk).toEqual(['質問0', '質問1', '質問2'])
+    expect(parsed.features).toEqual([
+      { kind: 'people_also_ask', domains: ['s0.example', 's1.example'] },
+    ])
+  })
+
+  it('ホスト名として読めない domain は使わず、url のホスト名を使う', () => {
+    const parsed = parseSerpFeatures({
+      items: [
+        {
+          type: 'video',
+          items: [
+            { domain: 'garbage /.example.com' },
+            { domain: 'evil.test/maru.example.com', url: 'https://ok.example/v' },
+            { domain: 'user@maru.example.com' },
+            { domain: 'WWW.Good.Example.' },
+          ],
+        },
+      ],
+    })
+    expect(parsed.features).toEqual([
+      { kind: 'video', domains: ['ok.example', 'www.good.example'] },
+    ])
+  })
+
   it('空白だけの質問は出さず、前後の空白は取る', () => {
     const parsed = parseSerpFeatures({
       items: [

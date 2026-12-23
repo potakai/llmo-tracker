@@ -39,3 +39,38 @@ export function ownerNames(
     ...competitors.filter((c) => owners.competitorIds.includes(c.id)).map((c) => c.name),
   ]
 }
+
+/** 枠・引用元に入った自社・競合の文言（text）と、照合していない自社・競合の補足（note） */
+export type SiteMatchText = { text: string; note?: string }
+
+/**
+ * 枠や引用元に、御社・競合のサイトが入ったかの文言。
+ * ドメインが未設定の御社・競合は照合していないので、「入らなかった」に含めず、補足で伝える
+ */
+export function siteMatchText(
+  owners: { brand: boolean; competitorIds: readonly string[] },
+  sites: {
+    brandDomain: string | null
+    competitors: readonly { id: string; name: string; domain: string | null }[]
+  },
+): SiteMatchText {
+  const unchecked = [
+    ...(sites.brandDomain ? [] : ['御社']),
+    ...sites.competitors.filter((c) => !c.domain).map((c) => c.name),
+  ]
+  const note =
+    unchecked.length > 0
+      ? `${unchecked.join('、')}はドメインが未設定のため、照合していません`
+      : undefined
+  const names = ownerNames(owners, sites.competitors)
+  if (names.length > 0) return withNote(`${names.join('、')}が入った`, note)
+  const checked = [
+    ...(sites.brandDomain ? ['御社'] : []),
+    ...(sites.competitors.some((c) => c.domain) ? ['競合'] : []),
+  ]
+  if (checked.length === 0) return { text: 'ドメイン未設定のため照合していません' }
+  return withNote(`${checked.join('・')}は入らなかった`, note)
+}
+
+const withNote = (text: string, note: string | undefined): SiteMatchText =>
+  note ? { text, note } : { text }

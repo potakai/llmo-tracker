@@ -1,16 +1,16 @@
-import { ownerNames, SERP_FEATURE_LABEL, SERP_FEATURE_ORDER } from '@/components/serp-labels'
+import { SERP_FEATURE_LABEL, SERP_FEATURE_ORDER, siteMatchText } from '@/components/serp-labels'
+import type { BrandSites } from '@/lib/serp-sites'
 import type { SerpComparisonRow } from '@/server/queries/serp'
 
-type Competitor = { id: string; name: string }
-
 /** キーワードごとに、直近の検索結果に出たほかの枠と、その枠に入った御社・競合 */
-export function SerpFeaturesTable(props: { rows: SerpComparisonRow[]; competitors: Competitor[] }) {
-  const { rows, competitors } = props
+export function SerpFeaturesTable(props: { rows: SerpComparisonRow[]; sites: BrandSites }) {
+  const { rows, sites } = props
   const withSerp = rows.filter((r) => r.serp !== null)
   // どのキーワードにも出なかった枠の列は出さない
   const kinds = SERP_FEATURE_ORDER.filter((kind) =>
     withSerp.some((r) => r.serp?.features.some((f) => f.kind === kind)),
   )
+  const uncheckedNote = siteMatchText({ brand: false, competitorIds: [] }, sites).note
   return (
     <section aria-labelledby="serp-features-heading" className="flex flex-col gap-2">
       <h3 id="serp-features-heading" className="text-lg font-bold">
@@ -45,7 +45,7 @@ export function SerpFeaturesTable(props: { rows: SerpComparisonRow[]; competitor
                     <FeatureCell
                       key={kind}
                       feature={row.serp?.features.find((f) => f.kind === kind)}
-                      competitors={competitors}
+                      sites={sites}
                     />
                   ))}
                 </tr>
@@ -53,6 +53,9 @@ export function SerpFeaturesTable(props: { rows: SerpComparisonRow[]; competitor
             </tbody>
           </table>
         </div>
+      )}
+      {kinds.length > 0 && uncheckedNote && (
+        <p className="text-xs text-ink-soft">{uncheckedNote}</p>
       )}
       {kinds.length > 0 && (
         <dl className="grid max-w-3xl gap-1 text-xs leading-relaxed text-ink-soft">
@@ -70,17 +73,16 @@ export function SerpFeaturesTable(props: { rows: SerpComparisonRow[]; competitor
 
 function FeatureCell(props: {
   feature: NonNullable<SerpComparisonRow['serp']>['features'][number] | undefined
-  competitors: Competitor[]
+  sites: BrandSites
 }) {
   const { feature } = props
   if (!feature) return <td className="px-4 py-2 text-ink-soft">出なかった</td>
-  const names = ownerNames(feature, props.competitors)
+  // 補足（ドメイン未設定）は表の下にまとめて出すので、セルには出さない
+  const { text } = siteMatchText(feature, props.sites)
   return (
     <td className="px-4 py-2">
       出た
-      <span className="block text-xs text-ink-soft">
-        {names.length > 0 ? `${names.join('、')}が入った` : '御社・競合は入らなかった'}
-      </span>
+      <span className="block text-xs text-ink-soft">{text}</span>
     </td>
   )
 }

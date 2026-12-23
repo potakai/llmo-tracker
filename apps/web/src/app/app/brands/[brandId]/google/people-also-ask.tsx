@@ -2,15 +2,8 @@
 
 import { useState } from 'react'
 import { api } from '@/lib/api-client'
+import type { PeopleAlsoAskQuestion } from '@/lib/people-also-ask'
 import { useAction } from '@/lib/use-action'
-
-export type PeopleAlsoAskQuestion = {
-  text: string
-  /** その質問が出たキーワード */
-  keywords: string[]
-  /** 同じ文面の質問を、もう計測している */
-  added: boolean
-}
 
 /**
  * 「他の人はこちらも質問」に出た質問文の一覧。AI に聞く質問として、そのまま追加できる
@@ -78,6 +71,8 @@ export function PeopleAlsoAsk(props: {
               </span>
               {q.added ? (
                 <span className="text-xs text-ink-soft">計測中の質問です</span>
+              ) : q.tooLong ? (
+                <span className="text-xs text-ink-soft">長すぎるため追加できません</span>
               ) : (
                 <button
                   type="button"

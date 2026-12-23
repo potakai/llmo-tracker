@@ -1,13 +1,14 @@
 import Link from 'next/link'
 import { PROVIDER_LABEL, percent } from '@/components/labels'
-import { ownerNames } from '@/components/serp-labels'
+import { ownerNames, siteMatchText } from '@/components/serp-labels'
 import { loadSerpPolicy } from '@/lib/live-policies'
+import { peopleAlsoAskQuestions } from '@/lib/people-also-ask'
 import { brandRankState, competitorRankState, type RankState, rankLabel } from '@/lib/serp-rank'
 import { loadBrandForPage } from '@/server/brand-page'
 import { getSerpComparison, type SerpComparisonRow, type SerpRow } from '@/server/queries/serp'
 import { MAX_ACTIVE_PROMPTS } from '@/server/schemas/brand'
 import { CitedDomains } from './cited-domains'
-import { PeopleAlsoAsk, type PeopleAlsoAskQuestion } from './people-also-ask'
+import { PeopleAlsoAsk } from './people-also-ask'
 import { SerpFeaturesTable } from './serp-features-table'
 
 type Competitor = { id: string; name: string; domain: string | null }
@@ -73,7 +74,10 @@ export default async function GooglePage({ params }: { params: Promise<{ brandId
             competitors={brand.competitors}
             recentDays={recentDays}
           />
-          <SerpFeaturesTable rows={rows} competitors={brand.competitors} />
+          <SerpFeaturesTable
+            rows={rows}
+            sites={{ brandDomain: brand.domain, competitors: brand.competitors }}
+          />
           <PeopleAlsoAsk
             brandId={brand.id}
             questions={peopleAlsoAskQuestions(
@@ -210,7 +214,9 @@ function SerpCells(props: {
     { brand: serp.brandInAiOverview === true, competitorIds: serp.competitorsInAiOverview },
     competitors,
   )
-  const cited = serp.citedInAiOverview ? ownerNames(serp.citedInAiOverview, competitors) : []
+  const cited = serp.citedInAiOverview
+    ? siteMatchText(serp.citedInAiOverview, { brandDomain: props.brandDomain, competitors })
+    : null
   return (
     <>
       <RankCell state={brandRankState(serp, props.brandDomain)} isOwn />
@@ -233,12 +239,13 @@ function SerpCells(props: {
         )}
       </td>
       <td className="px-4 py-2">
-        {!serp.aiOverviewPresent ? (
+        {!cited ? (
           <span className="text-ink-soft">—</span>
-        ) : cited.length > 0 ? (
-          cited.join('、')
         ) : (
-          <span className="text-ink-soft">御社・競合とも入らなかった</span>
+          <>
+            {cited.text}
+            {cited.note && <span className="block text-xs text-ink-soft">{cited.note}</span>}
+          </>
         )}
       </td>
     </>
@@ -278,24 +285,6 @@ function RecentCells(props: { recent: SerpComparisonRow['recent']; brandDomain: 
       </td>
     </>
   )
-}
-
-/** 各キーワードの直近の結果の「他の人はこちらも質問」を、同じ質問はまとめて並べる */
-function peopleAlsoAskQuestions(
-  rows: SerpComparisonRow[],
-  activePromptTexts: string[],
-): PeopleAlsoAskQuestion[] {
-  const keywordsOf = new Map<string, string[]>()
-  for (const row of rows) {
-    for (const text of row.serp?.peopleAlsoAsk ?? []) {
-      keywordsOf.set(text, [...(keywordsOf.get(text) ?? []), row.text])
-    }
-  }
-  return [...keywordsOf].map(([text, keywords]) => ({
-    text,
-    keywords,
-    added: activePromptTexts.includes(text),
-  }))
 }
 
 /** 順位のセル */

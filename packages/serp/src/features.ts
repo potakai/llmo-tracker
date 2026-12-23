@@ -54,19 +54,23 @@ const peopleAlsoAskElementSchema = z.object({
 export function parseSerpFeatures(result: unknown): ParsedSerpFeatures {
   const parsed = resultSchema.safeParse(result)
   const items = parsed.success ? (parsed.data.items ?? []) : []
-  const byKind = new Map<SerpFeatureKind, string[]>()
-  const questions: string[] = []
+  // 外のデータは件数が分からないので、引数への展開（push(...list)）は使わず 1 件ずつ足す
+  const byKind = new Map<SerpFeatureKind, Set<string>>()
+  const questions = new Set<string>()
   for (const raw of items) {
     const item = featureItemSchema.safeParse(raw)
     if (!item.success) continue
     const { type } = item.data
-    const domains = byKind.get(type) ?? []
-    byKind.set(type, unique([...domains, ...domainsOf(item.data)]))
-    if (type === 'people_also_ask') questions.push(...questionsOf(item.data.items))
+    const domains = byKind.get(type) ?? new Set<string>()
+    for (const domain of domainsOf(item.data)) domains.add(domain)
+    byKind.set(type, domains)
+    if (type === 'people_also_ask') {
+      for (const question of questionsOf(item.data.items)) questions.add(question)
+    }
   }
   return {
-    features: [...byKind].map(([kind, domains]) => ({ kind, domains })),
-    peopleAlsoAsk: unique(questions),
+    features: [...byKind].map(([kind, domains]) => ({ kind, domains: [...domains] })),
+    peopleAlsoAsk: [...questions],
   }
 }
 
@@ -90,23 +94,34 @@ function questionsOf(items: unknown): string[] {
   })
 }
 
-/** 要素のサイトのホスト名。domain があればそれ、なければ url のホスト名。どちらもなければ null */
+/**
+ * 要素のサイトのホスト名。domain がホスト名として読めればそれ、読めなければ url のホスト名。
+ * どちらもなければ null
+ */
 function siteHost(value: unknown): string | null {
   const site = siteSchema.safeParse(value)
   if (!site.success) return null
   const { domain, url } = site.data
-  if (typeof domain === 'string' && domain.trim()) return tidyHost(domain)
+  return (typeof domain === 'string' ? hostOfDomain(domain) : null) ?? hostOfUrl(url)
+}
+
+/** ホスト名だけの文字列なら、小文字・末尾の . なしにそろえて返す（パスや @ などが混ざっていれば null） */
+function hostOfDomain(domain: string): string | null {
+  const host = domain.trim().toLowerCase().replace(/\.$/, '')
+  if (!HOST_PATTERN.test(host)) return null
+  return host
+}
+
+function hostOfUrl(url: unknown): string | null {
   if (typeof url !== 'string') return null
   try {
-    const host = new URL(url).hostname
-    return host ? tidyHost(host) : null
+    return hostOfDomain(new URL(url).hostname)
   } catch {
     return null
   }
 }
 
-const tidyHost = (host: string) => host.trim().toLowerCase().replace(/\.$/, '')
+/** ホスト名に使える文字（国際化ドメインは URL のホスト名と同じく punycode のもの） */
+const HOST_PATTERN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/
 
 const arrayOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
-
-const unique = <T>(list: readonly T[]): T[] => [...new Set(list)]
