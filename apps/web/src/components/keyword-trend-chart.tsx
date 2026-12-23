@@ -63,6 +63,8 @@ export function KeywordTrendChart(props: {
             axisLine={false}
           />
           <Tooltip
+            // すべての線が空の日（上位外で AI の回答もない日）も、「結果なし」などを見られるようにする
+            filterNull={false}
             content={({ active, payload }) => {
               const row = payload?.[0]?.payload as KeywordTrendRow | undefined
               if (!active || !row) return null

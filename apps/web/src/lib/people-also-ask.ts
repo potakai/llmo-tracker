@@ -34,9 +34,10 @@ export function peopleAlsoAskQuestions(
  * - listed：質問文がある
  * - noQuestions：枠は出たのに、質問文を読み取れなかった
  * - unreadable：検索結果がどれも、形が想定と違って読み取れなかった
- * - none：読めた結果に、枠が出なかった（結果がないキーワードも含む）
+ * - noResults：検索結果がまだ 1 つもない
+ * - none：読めた結果に、枠が出なかった
  */
-export type PeopleAlsoAskStatus = 'listed' | 'noQuestions' | 'unreadable' | 'none'
+export type PeopleAlsoAskStatus = 'listed' | 'noQuestions' | 'unreadable' | 'noResults' | 'none'
 
 export function peopleAlsoAskStatus(
   rows: readonly {
@@ -48,10 +49,11 @@ export function peopleAlsoAskStatus(
   }[],
 ): PeopleAlsoAskStatus {
   const serps = rows.flatMap((r) => (r.serp ? [r.serp] : []))
+  if (serps.length === 0) return 'noResults'
   if (serps.some((s) => s.peopleAlsoAsk.length > 0)) return 'listed'
   if (serps.some((s) => s.features.some((f) => f.kind === 'people_also_ask'))) {
     return 'noQuestions'
   }
-  if (serps.length > 0 && serps.every((s) => !s.featuresReadable)) return 'unreadable'
+  if (serps.every((s) => !s.featuresReadable)) return 'unreadable'
   return 'none'
 }

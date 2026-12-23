@@ -132,10 +132,15 @@ describe('parseSerpFeatures', () => {
     expect(parseSerpFeatures('oops')).toEqual(unreadable)
     expect(parseSerpFeatures({ items: { type: 'featured_snippet' } })).toEqual(unreadable)
     expect(parseSerpFeatures({ items: 'unexpected' })).toEqual(unreadable)
+    // 件数があるのに items がない、項目がどれも項目の形でない（種類がない）結果も、読めないとする
+    expect(parseSerpFeatures({ items_count: 10, items: null })).toEqual(unreadable)
+    expect(parseSerpFeatures({ items: [null, 123, { unexpected: true }] })).toEqual(unreadable)
     // 検索結果が 0 件の結果（items がない・null）は、読めたうえで枠なし
     const empty = { readable: true, features: [], peopleAlsoAsk: [] }
     expect(parseSerpFeatures({})).toEqual(empty)
     expect(parseSerpFeatures({ items: null })).toEqual(empty)
+    expect(parseSerpFeatures({ items_count: 0, items: null })).toEqual(empty)
+    expect(parseSerpFeatures({ items: [] })).toEqual(empty)
   })
 
   it('枠の中の形の合わない要素は読み飛ばし、枠が出たことは残す', () => {

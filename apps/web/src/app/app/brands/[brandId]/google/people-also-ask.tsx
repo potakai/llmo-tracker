@@ -9,6 +9,7 @@ const EMPTY_MESSAGE: Record<PeopleAlsoAskStatus, string> = {
   listed: '',
   noQuestions: '「他の人はこちらも質問」は出ましたが、質問文を読み取れませんでした。',
   unreadable: '直近の検索結果は、形が想定と違うため読み取れませんでした。',
+  noResults: 'まだ検索結果がありません（毎朝取ります）。',
   none: '直近の検索結果では、「他の人はこちらも質問」は出ませんでした。',
 }
 

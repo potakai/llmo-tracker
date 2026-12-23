@@ -34,7 +34,10 @@ export type ParsedSerpFeatures = {
   peopleAlsoAsk: string[]
 }
 
-const resultSchema = z.object({ items: z.array(z.unknown()).nullish() })
+const resultSchema = z.object({
+  items: z.array(z.unknown()).nullish(),
+  items_count: z.unknown().optional(),
+})
 
 const featureItemSchema = z.object({
   type: z.enum(SERP_FEATURE_KINDS),
@@ -58,7 +61,9 @@ const peopleAlsoAskElementSchema = z.object({
  */
 export function parseSerpFeatures(result: unknown): ParsedSerpFeatures {
   const parsed = resultSchema.safeParse(result)
-  if (!parsed.success) return { readable: false, features: [], peopleAlsoAsk: [] }
+  if (!parsed.success || !isReadableShape(parsed.data)) {
+    return { readable: false, features: [], peopleAlsoAsk: [] }
+  }
   const items = parsed.data.items ?? []
   // 外のデータは件数が分からないので、引数への展開（push(...list)）は使わず 1 件ずつ足す
   const byKind = new Map<SerpFeatureKind, Set<string>>()
@@ -79,6 +84,18 @@ export function parseSerpFeatures(result: unknown): ParsedSerpFeatures {
     features: [...byKind].map(([kind, domains]) => ({ kind, domains: [...domains] })),
     peopleAlsoAsk: [...questions],
   }
+}
+
+/**
+ * 結果として読める形か。次のときは、形が変わったとみなして読めないとする
+ * - 件数（items_count）が 1 以上なのに、items がない
+ * - items があるのに、どの項目にも種類（type）がない
+ */
+function isReadableShape(result: z.infer<typeof resultSchema>): boolean {
+  const items = result.items ?? []
+  const count = typeof result.items_count === 'number' ? result.items_count : 0
+  if (items.length === 0) return count === 0
+  return items.some((item) => typeof typeOf(item) === 'string')
 }
 
 /**

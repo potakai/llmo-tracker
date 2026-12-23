@@ -53,6 +53,8 @@ describe('peopleAlsoAskStatus', () => {
         row({ featuresReadable: true, features: [{ kind: 'video' }] }),
       ]),
     ).toBe('none')
-    expect(peopleAlsoAskStatus([row(null)])).toBe('none')
+    // 検索結果がまだ 1 つもなければ noResults（「出なかった」とは言わない）
+    expect(peopleAlsoAskStatus([row(null)])).toBe('noResults')
+    expect(peopleAlsoAskStatus([])).toBe('noResults')
   })
 })
