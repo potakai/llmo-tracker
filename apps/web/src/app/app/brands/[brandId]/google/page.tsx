@@ -84,6 +84,7 @@ export default async function GooglePage({ params }: { params: Promise<{ brandId
               rows,
               brand.prompts.map((p) => p.text),
             )}
+            hasUnreadable={rows.some((r) => r.serp?.featuresReadable === false)}
             disabledReason={
               isDemo
                 ? 'デモでは質問を追加できません'
@@ -261,7 +262,7 @@ function SerpCells(props: {
 
 /** 直近の、AI による概要が出た割合と、御社が引用された割合 */
 function RecentCells(props: { recent: SerpComparisonRow['recent']; brandDomain: string | null }) {
-  const { days, aiOverviewDays, brandCitedDays } = props.recent
+  const { days, aiOverviewDays, citableDays, brandCitedDays } = props.recent
   return (
     <>
       <td className="num px-4 py-2 text-right">
@@ -279,13 +280,13 @@ function RecentCells(props: { recent: SerpComparisonRow['recent']; brandDomain: 
       <td className="num px-4 py-2 text-right">
         {!props.brandDomain ? (
           <span className="text-xs text-ink-soft">ドメイン未設定</span>
-        ) : aiOverviewDays === 0 ? (
+        ) : citableDays === 0 ? (
           <span className="text-ink-soft">—</span>
         ) : (
           <>
-            {percent(brandCitedDays / aiOverviewDays)}
+            {percent(brandCitedDays / citableDays)}
             <span className="block text-xs text-ink-soft">
-              AI による概要が出た {aiOverviewDays} 日のうち {brandCitedDays} 日
+              引用元が取れた {citableDays} 日のうち {brandCitedDays} 日
             </span>
           </>
         )}

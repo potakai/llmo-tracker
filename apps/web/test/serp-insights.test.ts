@@ -111,7 +111,7 @@ describe('Google との比較：AI による概要の引用元', () => {
 
     const row = rowOf(result.rows, keywordId)
     expect(row?.serp?.searchedOn).toBe(today)
-    expect(row?.recent).toEqual({ days: 1, aiOverviewDays: 1, brandCitedDays: 1 })
+    expect(row?.recent).toEqual({ days: 1, aiOverviewDays: 1, citableDays: 1, brandCitedDays: 1 })
     expect(result.citedDomains.map((d) => d.domain)).toEqual(['maru.example.com'])
   })
 
@@ -141,11 +141,17 @@ describe('Google との比較：AI による概要の引用元', () => {
     expect(rowOf(result.rows, keywordId)?.recent).toEqual({
       days: 3,
       aiOverviewDays: 2,
+      citableDays: 2,
       brandCitedDays: 1,
     })
     // 結果のないキーワードは 0 日
     const other = result.rows.find((r) => r.promptId !== keywordId)
-    expect(other?.recent).toEqual({ days: 0, aiOverviewDays: 0, brandCitedDays: 0 })
+    expect(other?.recent).toEqual({
+      days: 0,
+      aiOverviewDays: 0,
+      citableDays: 0,
+      brandCitedDays: 0,
+    })
   })
 
   it('よく引用されるドメインを多い順に並べ、自社・競合に印を付ける', async () => {
@@ -194,6 +200,7 @@ describe('Google との比較：検索結果のほかの枠', () => {
       { kind: 'video', domains: ['www.youtube.com'], brand: false, competitorIds: [] },
     ])
     expect(serp?.peopleAlsoAsk).toEqual(['会計ソフトはどれがいい？', '無料の会計ソフトはある？'])
+    expect(serp?.featuresReadable).toBe(true)
   })
 
   it.each([
@@ -213,6 +220,18 @@ describe('Google との比較：検索結果のほかの枠', () => {
     const serp = rowOf(result.rows, keywordId)?.serp
     expect(serp?.peopleAlsoAsk).toEqual([])
     expect(serp?.features.every((f) => f.domains.length === 0)).toBe(true)
+  })
+
+  it('生の結果が結果として読めない形なら、「枠が出なかった」と区別できる', async () => {
+    const { organizationId, brand, keywordId } = await setupBrandWithSerp('serp-raw-unreadable')
+    const tomorrow = addDays(todayInTokyo(), 1)
+    await saveSerp(keywordId, 'fake', tomorrow, SERP, { items: 'unexpected' })
+
+    const result = await getSerpComparison(organizationId, brand.id, FAKE_MODES, {
+      today: tomorrow,
+    })
+
+    expect(rowOf(result.rows, keywordId)?.serp?.featuresReadable).toBe(false)
   })
 })
 
@@ -243,6 +262,7 @@ describe('Google との比較：テナントの境界と、本物の組織', () 
     expect(rowOf(after.rows, keywordId)?.recent).toEqual({
       days: 1,
       aiOverviewDays: 1,
+      citableDays: 1,
       brandCitedDays: 1,
     })
     expect(after.citedDomains.map((d) => d.domain)).toEqual(['maru.example.com'])

@@ -70,17 +70,20 @@ describe('recentAiOverviewStats', () => {
       [
         { aiOverviewPresent: true, referenceDomains: ['maru.example.com', 'hikaku.example'] },
         { aiOverviewPresent: true, referenceDomains: ['hikaku.example'] },
+        // 引用元が読み取れなかった日は、引用されたかどうかの分母に入れない
+        { aiOverviewPresent: true, referenceDomains: [] },
         { aiOverviewPresent: false, referenceDomains: [] },
       ],
       SITES.brandDomain,
     )
-    expect(stats).toEqual({ days: 3, aiOverviewDays: 2, brandCitedDays: 1 })
+    expect(stats).toEqual({ days: 4, aiOverviewDays: 3, citableDays: 2, brandCitedDays: 1 })
   })
 
   it('検索結果がなければ、すべて 0', () => {
     expect(recentAiOverviewStats([], 'maru.example.com')).toEqual({
       days: 0,
       aiOverviewDays: 0,
+      citableDays: 0,
       brandCitedDays: 0,
     })
   })

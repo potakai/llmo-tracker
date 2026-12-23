@@ -117,17 +117,25 @@ describe('parseSerpFeatures', () => {
   })
 
   it('ほかの枠がない結果では、どちらも空', () => {
-    expect(parseSerpFeatures({ items: [organic] })).toEqual({ features: [], peopleAlsoAsk: [] })
+    expect(parseSerpFeatures({ items: [organic] })).toEqual({
+      readable: true,
+      features: [],
+      peopleAlsoAsk: [],
+    })
   })
 
   it('形の違う結果（null・items がない・配列でない）では落ちずに空にする', () => {
-    const empty = { features: [], peopleAlsoAsk: [] }
-    expect(parseSerpFeatures(null)).toEqual(empty)
-    expect(parseSerpFeatures(undefined)).toEqual(empty)
-    expect(parseSerpFeatures('oops')).toEqual(empty)
+    // 結果として読めない形は、「枠が出なかった」と区別する
+    const unreadable = { readable: false, features: [], peopleAlsoAsk: [] }
+    expect(parseSerpFeatures(null)).toEqual(unreadable)
+    expect(parseSerpFeatures(undefined)).toEqual(unreadable)
+    expect(parseSerpFeatures('oops')).toEqual(unreadable)
+    expect(parseSerpFeatures({ items: { type: 'featured_snippet' } })).toEqual(unreadable)
+    expect(parseSerpFeatures({ items: 'unexpected' })).toEqual(unreadable)
+    // 検索結果が 0 件の結果（items がない・null）は、読めたうえで枠なし
+    const empty = { readable: true, features: [], peopleAlsoAsk: [] }
     expect(parseSerpFeatures({})).toEqual(empty)
     expect(parseSerpFeatures({ items: null })).toEqual(empty)
-    expect(parseSerpFeatures({ items: { type: 'featured_snippet' } })).toEqual(empty)
   })
 
   it('枠の中の形の合わない要素は読み飛ばし、枠が出たことは残す', () => {
@@ -212,12 +220,19 @@ describe('parseSerpFeatures', () => {
         },
         // 子要素を持つ枠の、項目そのものの domain は数えない
         { type: 'video', domain: 'maru.example.com', items: [] },
+        // 子要素を持たない枠では、items の中は種類が null でも数えない
+        {
+          type: 'local_pack',
+          domain: 'zeirishi.example',
+          items: [{ type: null, domain: 'maru.example.com' }],
+        },
       ],
     })
     expect(parsed.features).toEqual([
       { kind: 'images', domains: ['hikaku.example'] },
       { kind: 'people_also_ask', domains: ['a.example'] },
       { kind: 'video', domains: [] },
+      { kind: 'local_pack', domains: ['zeirishi.example'] },
     ])
   })
 

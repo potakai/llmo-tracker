@@ -23,7 +23,11 @@ export function SerpFeaturesTable(props: { rows: SerpComparisonRow[]; sites: Bra
       {withSerp.length === 0 ? (
         <p className="text-sm text-ink-soft">まだ検索結果がありません（毎朝取ります）。</p>
       ) : kinds.length === 0 ? (
-        <p className="text-sm text-ink-soft">直近の検索結果では、ほかの枠は出ませんでした。</p>
+        <p className="text-sm text-ink-soft">
+          直近の検索結果では、ほかの枠は出ませんでした。
+          {withSerp.some((r) => r.serp?.featuresReadable === false) &&
+            '（形が想定と違い、読み取れなかった検索結果があります）'}
+        </p>
       ) : (
         <div className="overflow-x-auto rounded-[var(--radius-box)] border border-rule bg-surface">
           <table className="w-full text-left text-sm" aria-label="検索結果のほかの枠">
@@ -41,13 +45,19 @@ export function SerpFeaturesTable(props: { rows: SerpComparisonRow[]; sites: Bra
               {withSerp.map((row) => (
                 <tr key={row.promptId}>
                   <td className="px-4 py-2">{row.text}</td>
-                  {kinds.map((kind) => (
-                    <FeatureCell
-                      key={kind}
-                      feature={row.serp?.features.find((f) => f.kind === kind)}
-                      sites={sites}
-                    />
-                  ))}
+                  {row.serp?.featuresReadable === false ? (
+                    <td colSpan={kinds.length} className="px-4 py-2 text-ink-soft">
+                      この日の検索結果は、形が想定と違うため読み取れませんでした
+                    </td>
+                  ) : (
+                    kinds.map((kind) => (
+                      <FeatureCell
+                        key={kind}
+                        feature={row.serp?.features.find((f) => f.kind === kind)}
+                        sites={sites}
+                      />
+                    ))
+                  )}
                 </tr>
               ))}
             </tbody>

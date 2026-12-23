@@ -23,6 +23,11 @@ export type SerpFeature = {
 }
 
 export type ParsedSerpFeatures = {
+  /**
+   * 結果として読めたか。結果がオブジェクトでない・items が配列でないときは false
+   * （「枠が出なかった」と区別する。検索結果が 0 件で items がない・null の結果は true）
+   */
+  readable: boolean
   /** 出た枠（出た順。同じ種類の項目は 1 つにまとめる） */
   features: SerpFeature[]
   /** 「他の人はこちらも質問」の質問文（出た順で重複なし） */
@@ -53,7 +58,8 @@ const peopleAlsoAskElementSchema = z.object({
  */
 export function parseSerpFeatures(result: unknown): ParsedSerpFeatures {
   const parsed = resultSchema.safeParse(result)
-  const items = parsed.success ? (parsed.data.items ?? []) : []
+  if (!parsed.success) return { readable: false, features: [], peopleAlsoAsk: [] }
+  const items = parsed.data.items ?? []
   // 外のデータは件数が分からないので、引数への展開（push(...list)）は使わず 1 件ずつ足す
   const byKind = new Map<SerpFeatureKind, Set<string>>()
   const questions = new Set<string>()
@@ -69,6 +75,7 @@ export function parseSerpFeatures(result: unknown): ParsedSerpFeatures {
     }
   }
   return {
+    readable: true,
     features: [...byKind].map(([kind, domains]) => ({ kind, domains: [...domains] })),
     peopleAlsoAsk: [...questions],
   }
@@ -94,8 +101,11 @@ const PAA_EXPANDED_TYPE = 'people_also_ask_expanded_element'
 function domainsOf(item: z.infer<typeof featureItemSchema>): string[] {
   const source = SITE_SOURCE[item.type]
   const own = source.own ? [siteHost(item)] : []
+  const { childType } = source
+  // 子要素を持たない枠は、items の中を見ない（種類が null・ない要素を数えないため）
+  if (childType === null) return own.filter((d): d is string => d !== null)
   const children = arrayOf(item.items)
-    .filter((child) => typeOf(child) === source.childType)
+    .filter((child) => typeOf(child) === childType)
     .flatMap((child) => {
       if (item.type !== 'people_also_ask') return [siteHost(child)]
       const paa = peopleAlsoAskElementSchema.safeParse(child)

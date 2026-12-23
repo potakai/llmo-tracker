@@ -48,6 +48,8 @@ export type AiOverviewStats = {
   /** 検索の結果が取れた日数 */
   days: number
   aiOverviewDays: number
+  /** AI による概要が出て、引用元のサイトを 1 つ以上読み取れた日数（引用されたかどうかの分母） */
+  citableDays: number
   /** AI による概要の引用元に、自社のサイトが入った日数 */
   brandCitedDays: number
 }
@@ -58,10 +60,13 @@ export function recentAiOverviewStats(
   brandDomain: string | null,
 ): AiOverviewStats {
   const withOverview = results.filter((r) => r.aiOverviewPresent)
+  // 引用元を読み取れなかった日は、引用されたかどうか分からないので分母に入れない
+  const citable = withOverview.filter((r) => r.referenceDomains.length > 0)
   return {
     days: results.length,
     aiOverviewDays: withOverview.length,
-    brandCitedDays: withOverview.filter((r) =>
+    citableDays: citable.length,
+    brandCitedDays: citable.filter((r) =>
       r.referenceDomains.some((d) => isSameSite(d, brandDomain)),
     ).length,
   }

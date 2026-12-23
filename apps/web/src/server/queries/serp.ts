@@ -46,6 +46,8 @@ export type SerpRow = {
    * AI による概要が出なければ null
    */
   citedInAiOverview: (SiteOwners & { referenceCount: number }) | null
+  /** 生の結果を結果として読めたか（false なら、ほかの枠は「出なかった」ではなく「読み取れなかった」） */
+  featuresReadable: boolean
   /** 生の結果から取り出した、ほかの枠（強調スニペットなど）と、その中の自社・競合 */
   features: OwnedSerpFeature[]
   /** 「他の人はこちらも質問」の質問文 */
@@ -180,7 +182,10 @@ const savedRank = (e: EntityRow): SavedRank => ({
   matchedDomain: e.matchedDomain,
 })
 
-type SerpExtras = Pick<SerpRow, 'citedInAiOverview' | 'features' | 'peopleAlsoAsk'>
+type SerpExtras = Pick<
+  SerpRow,
+  'citedInAiOverview' | 'featuresReadable' | 'features' | 'peopleAlsoAsk'
+>
 
 function toSerpRow(
   result: Awaited<ReturnType<typeof latestSerpResults>>[number],
@@ -208,7 +213,10 @@ function toSerpRow(
 function serpExtras(
   result: { id: string; aiOverviewPresent: boolean | null },
   referenceDomains: ReadonlyMap<string, string[]>,
-  features: ReadonlyMap<string, { features: OwnedSerpFeature[]; peopleAlsoAsk: string[] }>,
+  features: ReadonlyMap<
+    string,
+    { readable: boolean; features: OwnedSerpFeature[]; peopleAlsoAsk: string[] }
+  >,
   sites: BrandSites,
 ): SerpExtras {
   const parsed = features.get(result.id)
@@ -219,6 +227,7 @@ function serpExtras(
           referenceCount: referenceDomains.get(result.id)?.length ?? 0,
         }
       : null,
+    featuresReadable: parsed?.readable ?? false,
     features: parsed?.features ?? [],
     peopleAlsoAsk: parsed?.peopleAlsoAsk ?? [],
   }
@@ -261,10 +270,19 @@ export async function getSerpComparison(
   const features = new Map(
     [...rawFeatures].map(([id, f]) => [
       id,
-      { features: featureOwners(f.features, brandSites), peopleAlsoAsk: f.peopleAlsoAsk },
+      {
+        readable: f.readable,
+        features: featureOwners(f.features, brandSites),
+        peopleAlsoAsk: f.peopleAlsoAsk,
+      },
     ]),
   )
-  const noStats: AiOverviewStats = { days: 0, aiOverviewDays: 0, brandCitedDays: 0 }
+  const noStats: AiOverviewStats = {
+    days: 0,
+    aiOverviewDays: 0,
+    citableDays: 0,
+    brandCitedDays: 0,
+  }
 
   const rows = prompts
     .filter((p) => promptIds.includes(p.id))

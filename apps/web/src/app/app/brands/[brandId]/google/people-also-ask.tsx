@@ -12,6 +12,8 @@ import { useAction } from '@/lib/use-action'
 export function PeopleAlsoAsk(props: {
   brandId: string
   questions: PeopleAlsoAskQuestion[]
+  /** 形が想定と違い、読み取れなかった検索結果がある */
+  hasUnreadable?: boolean
   /** 追加できない理由（デモ・質問が上限まであるなど） */
   disabledReason?: string
 }) {
@@ -47,6 +49,11 @@ export function PeopleAlsoAsk(props: {
       {error && (
         <p role="alert" className="text-sm text-danger">
           {error}
+        </p>
+      )}
+      {props.hasUnreadable && (
+        <p className="text-xs text-ink-soft">
+          形が想定と違い、読み取れなかった検索結果があります（そのキーワードの質問は出ていません）。
         </p>
       )}
       {props.questions.length === 0 ? (
