@@ -227,6 +227,34 @@ test.describe('デモアカウントでログイン済み', () => {
     // 見つからないときは、その日に取れた自然検索の件数に合わせて出す（11 位以下とは言わない）
     await expect(page.getByText(/その日に取れた件数/)).toBeVisible()
     await expect(page.getByText('圏外（11位以下）')).toHaveCount(0)
+
+    // 引用元と、直近 30 日の割合（デモは 30 日分の検索結果がある）
+    for (const header of [
+      'AI による概要の引用元に入ったサイト',
+      '直近30日で AI による概要が出た割合',
+      '直近30日で御社が引用された割合',
+    ]) {
+      await expect(table.getByRole('columnheader', { name: header })).toBeVisible()
+    }
+    await expect(table.getByText(/^30 日のうち \d+ 日$/)).toHaveCount(2)
+
+    // よく引用されるサイトのランキング。御社のサイトには印が付く
+    const cited = page.getByRole('table', { name: 'AI による概要でよく引用されているサイト' })
+    await expect(cited.locator('tbody tr').first()).toBeVisible()
+    await expect(cited.getByText('御社', { exact: true })).toBeVisible()
+
+    // ほかの枠（デモの今日の結果には強調スニペットが出る）。強調スニペットには説明を付ける
+    const features = page.getByRole('table', { name: '検索結果のほかの枠' })
+    await expect(features.getByRole('columnheader', { name: '強調スニペット' })).toBeVisible()
+    await expect(page.getByText(/^：検索結果のいちばん上に、質問への答えとして/)).toBeVisible()
+
+    // 他の人はこちらも質問。デモでは追加できない
+    const questions = page.getByRole('list', { name: '他の人はこちらも質問' })
+    await expect(questions.getByRole('listitem').first()).toBeVisible()
+    await expect(
+      questions.getByRole('button', { name: 'AI に聞く質問に追加' }).first(),
+    ).toBeDisabled()
+    await expect(page.getByText('デモでは質問を追加できません')).toBeVisible()
   })
 
   test('「サイト診断」タブで、サイト全体の項目・前回からの変化・ページごとの結果が見られる', async ({

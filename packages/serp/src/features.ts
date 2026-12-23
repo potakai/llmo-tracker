@@ -1,0 +1,112 @@
+import { z } from 'zod'
+
+/**
+ * 検索結果の、自然検索と AI による概要以外の枠（SERP features）。
+ * 形は https://docs.dataforseo.com/v3/serp/google/organic/task_get/advanced/ の各項目に合わせている
+ */
+export const SERP_FEATURE_KINDS = [
+  'featured_snippet',
+  'people_also_ask',
+  'local_pack',
+  'video',
+  'images',
+  'top_stories',
+] as const
+
+export type SerpFeatureKind = (typeof SERP_FEATURE_KINDS)[number]
+
+/** その結果に出た枠 1 種類分 */
+export type SerpFeature = {
+  kind: SerpFeatureKind
+  /** 枠の中に出たサイトのホスト名（小文字。www. は付いたまま。出た順で重複なし） */
+  domains: string[]
+}
+
+export type ParsedSerpFeatures = {
+  /** 出た枠（出た順。同じ種類の項目は 1 つにまとめる） */
+  features: SerpFeature[]
+  /** 「他の人はこちらも質問」の質問文（出た順で重複なし） */
+  peopleAlsoAsk: string[]
+}
+
+const resultSchema = z.object({ items: z.array(z.unknown()).nullish() })
+
+const featureItemSchema = z.object({
+  type: z.enum(SERP_FEATURE_KINDS),
+  domain: z.unknown().optional(),
+  url: z.unknown().optional(),
+  items: z.unknown().optional(),
+})
+
+/** 枠の中の 1 件（サイトの場所だけ見る） */
+const siteSchema = z.object({ domain: z.unknown().optional(), url: z.unknown().optional() })
+
+const peopleAlsoAskElementSchema = z.object({
+  type: z.literal('people_also_ask_element'),
+  title: z.unknown().optional(),
+  expanded_element: z.unknown().optional(),
+})
+
+/**
+ * task_get/advanced の結果（tasks[].result[0]）から、ほかの枠と「他の人はこちらも質問」の質問文を取り出す。
+ * 外から来たデータなので、形の合わない項目・要素は読み飛ばす（枠が出たことは残す）
+ */
+export function parseSerpFeatures(result: unknown): ParsedSerpFeatures {
+  const parsed = resultSchema.safeParse(result)
+  const items = parsed.success ? (parsed.data.items ?? []) : []
+  const byKind = new Map<SerpFeatureKind, string[]>()
+  const questions: string[] = []
+  for (const raw of items) {
+    const item = featureItemSchema.safeParse(raw)
+    if (!item.success) continue
+    const { type } = item.data
+    const domains = byKind.get(type) ?? []
+    byKind.set(type, unique([...domains, ...domainsOf(item.data)]))
+    if (type === 'people_also_ask') questions.push(...questionsOf(item.data.items))
+  }
+  return {
+    features: [...byKind].map(([kind, domains]) => ({ kind, domains })),
+    peopleAlsoAsk: unique(questions),
+  }
+}
+
+/** 項目そのもののサイトと、中の要素（items・expanded_element）のサイト */
+function domainsOf(item: z.infer<typeof featureItemSchema>): string[] {
+  const own = siteHost(item)
+  const children = arrayOf(item.items).flatMap((child) => {
+    const paa = peopleAlsoAskElementSchema.safeParse(child)
+    if (paa.success) return arrayOf(paa.data.expanded_element).map(siteHost)
+    return [siteHost(child)]
+  })
+  return [own, ...children].filter((d): d is string => d !== null)
+}
+
+function questionsOf(items: unknown): string[] {
+  return arrayOf(items).flatMap((child) => {
+    const paa = peopleAlsoAskElementSchema.safeParse(child)
+    if (!paa.success || typeof paa.data.title !== 'string') return []
+    const title = paa.data.title.trim()
+    return title ? [title] : []
+  })
+}
+
+/** 要素のサイトのホスト名。domain があればそれ、なければ url のホスト名。どちらもなければ null */
+function siteHost(value: unknown): string | null {
+  const site = siteSchema.safeParse(value)
+  if (!site.success) return null
+  const { domain, url } = site.data
+  if (typeof domain === 'string' && domain.trim()) return tidyHost(domain)
+  if (typeof url !== 'string') return null
+  try {
+    const host = new URL(url).hostname
+    return host ? tidyHost(host) : null
+  } catch {
+    return null
+  }
+}
+
+const tidyHost = (host: string) => host.trim().toLowerCase().replace(/\.$/, '')
+
+const arrayOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
+
+const unique = <T>(list: readonly T[]): T[] => [...new Set(list)]

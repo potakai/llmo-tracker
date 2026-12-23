@@ -1,5 +1,5 @@
 /**
- * デモ用のデータを作る：デモユーザー、組織、ブランド、30 日分の自動計測、Google の検索結果、サイト診断。
+ * デモ用のデータを作る：デモユーザー、組織、ブランド、30 日分の自動計測、30 日分の Google の検索結果、サイト診断。
  *   pnpm db:seed
  * 何度実行しても、デモ組織のブランドを作り直すだけ（他のデータには触らない）。
  * 会社名とドメインはすべて架空（.example）。
@@ -20,7 +20,7 @@ import {
   executeSiteAudit,
   postSerpTasks,
 } from '@llmo/runner'
-import { createFakeSerpProvider } from '@llmo/serp'
+import { createFakeSerpProvider, FAKE_TASK_PREFIX, type SerpProvider } from '@llmo/serp'
 import { createFakeSiteFetcher } from '@llmo/site'
 import { eq } from 'drizzle-orm'
 import { auth } from '@/lib/auth'
@@ -260,11 +260,13 @@ async function main() {
     process.stdout.write(`\r計測中… ${day + 1}/${DAYS} 日`)
   }
 
-  // 5. 今日の Google の検索結果（フェイクの DataForSEO。キーワードの質問だけ）
-  await seedSerpResults(
-    prompts.filter((p) => p.kind === 'keyword').map((p) => p.id),
-    today,
-  )
+  // 5. 30 日分の Google の検索結果（フェイクの DataForSEO。キーワードの質問だけ）。
+  //    直近 30 日の割合・よく引用されるサイト・ほかの枠が出るように、毎日分を作る
+  const keywordIds = prompts.filter((p) => p.kind === 'keyword').map((p) => p.id)
+  for (let day = 0; day < DAYS; day++) {
+    await seedSerpResults(keywordIds, addDays(today, day - (DAYS - 1)), DAYS - 1 - day)
+    process.stdout.write(`\rGoogle の検索結果… ${day + 1}/${DAYS} 日`)
+  }
 
   // 6. サイト診断（フェイクのサイト）。前回と今回の 2 回分で、前回からの変化も見せる
   await seedSiteAudits(b.id, values.domain, today)
@@ -273,14 +275,29 @@ async function main() {
   process.exit(0)
 }
 
+/**
+ * デモ用のフェイクの DataForSEO。結果は「何日前か」と検索語で決める（作り直すたびに今日の結果が変わらない。
+ * E2E で、今日の結果に「他の人はこちらも質問」などが出ることを確かめられるようにする）
+ */
+function demoSerpProvider(daysAgo: number): SerpProvider {
+  const fake = createFakeSerpProvider()
+  return {
+    ...fake,
+    postTask: async ({ keyword }) => ({
+      taskId: `${FAKE_TASK_PREFIX}demo-${daysAgo}-${keyword}`,
+      costUsd: 0,
+    }),
+  }
+}
+
 /** キーワードの質問の、その日の Google の検索結果を作る（毎朝のジョブと同じ関数で、フェイクの DataForSEO を使う） */
-async function seedSerpResults(promptIds: string[], date: string) {
+async function seedSerpResults(promptIds: string[], date: string, daysAgo: number) {
   await claimSerpTasks(
     db,
     date,
     promptIds.map((promptId) => ({ promptId, mode: 'fake' as const })),
   )
-  const fake = createFakeSerpProvider()
+  const fake = demoSerpProvider(daysAgo)
   const deps = {
     db,
     serp: {

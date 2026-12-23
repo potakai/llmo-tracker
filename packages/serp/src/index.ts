@@ -11,6 +11,13 @@ export {
   STATUS,
 } from './dataforseo-constants'
 export { buildFakeSerpResult, createFakeSerpProvider, FAKE_TASK_PREFIX, seededRandom } from './fake'
+export {
+  type ParsedSerpFeatures,
+  parseSerpFeatures,
+  SERP_FEATURE_KINDS,
+  type SerpFeature,
+  type SerpFeatureKind,
+} from './features'
 export { parseSerpResult } from './parse'
 export { createSerpPolicy, createSerpPolicyWith, type SerpPolicy } from './policy'
 export {

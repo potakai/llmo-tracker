@@ -1,0 +1,190 @@
+import { describe, expect, it } from 'vitest'
+import { buildFakeSerpResult, parseSerpFeatures } from '../src'
+
+/**
+ * DataForSEO の task_get/advanced の result[0] に似せた、ほかの枠の項目（ドキュメントの項目名どおり）。
+ * https://docs.dataforseo.com/v3/serp/google/organic/task_get/advanced/
+ */
+const featuredSnippet = {
+  type: 'featured_snippet',
+  rank_group: 1,
+  rank_absolute: 1,
+  domain: 'www.Maru.Example.com',
+  title: '会計ソフトの選び方',
+  featured_title: '会計ソフトとは',
+  description: '会計ソフトは…',
+  url: 'https://www.maru.example.com/guide',
+}
+
+const peopleAlsoAsk = {
+  type: 'people_also_ask',
+  rank_group: 1,
+  rank_absolute: 3,
+  items: [
+    {
+      type: 'people_also_ask_element',
+      title: '会計ソフトはどれがいい？',
+      seed_question: null,
+      expanded_element: [
+        {
+          type: 'people_also_ask_expanded_element',
+          featured_title: null,
+          url: 'https://blog.kyougou-a.example/best',
+          domain: 'blog.kyougou-a.example',
+          title: 'おすすめ 10 選',
+          description: '…',
+        },
+      ],
+    },
+    {
+      type: 'people_also_ask_element',
+      title: '無料の会計ソフトはある？',
+      expanded_element: [
+        {
+          type: 'people_also_ask_ai_overview_expanded_element',
+          items: [{ type: 'ai_overview_element', references: [] }],
+        },
+      ],
+    },
+    // 同じ質問は 1 つにまとめる
+    { type: 'people_also_ask_element', title: '会計ソフトはどれがいい？', expanded_element: null },
+  ],
+}
+
+/** ローカルパックは、お店 1 件ごとに 1 項目 */
+const localPack = (domain: string | null, url: string | null) => ({
+  type: 'local_pack',
+  rank_group: 1,
+  rank_absolute: 5,
+  title: '会計事務所',
+  domain,
+  url,
+  is_paid: false,
+})
+
+const video = {
+  type: 'video',
+  rank_group: 1,
+  rank_absolute: 6,
+  items: [
+    {
+      type: 'video_element',
+      source: 'YouTube',
+      title: '会計ソフトの使い方',
+      url: 'https://www.youtube.com/watch?v=x',
+    },
+  ],
+}
+
+const images = {
+  type: 'images',
+  rank_group: 1,
+  rank_absolute: 7,
+  items: [
+    {
+      type: 'images_element',
+      alt: '画面',
+      url: 'https://hikaku.example/a',
+      image_url: 'https://cdn.example/a.png',
+    },
+  ],
+}
+
+const organic = { type: 'organic', rank_group: 1, rank_absolute: 2, domain: 'a.example', url: 'x' }
+
+describe('parseSerpFeatures', () => {
+  it('強調スニペット・他の人はこちらも質問・ローカルパック・動画・画像を、枠の中のドメインと一緒に取り出す', () => {
+    const parsed = parseSerpFeatures({
+      items: [
+        featuredSnippet,
+        organic,
+        peopleAlsoAsk,
+        localPack('zeirishi.example', 'https://zeirishi.example/'),
+        localPack(null, 'https://www.tax-office.example/map'),
+        video,
+        images,
+      ],
+    })
+    expect(parsed.features).toEqual([
+      { kind: 'featured_snippet', domains: ['www.maru.example.com'] },
+      { kind: 'people_also_ask', domains: ['blog.kyougou-a.example'] },
+      // ドメインがなければ URL のホスト名を使う。同じ種類の項目は 1 つの枠にまとめる
+      { kind: 'local_pack', domains: ['zeirishi.example', 'www.tax-office.example'] },
+      { kind: 'video', domains: ['www.youtube.com'] },
+      { kind: 'images', domains: ['hikaku.example'] },
+    ])
+    expect(parsed.peopleAlsoAsk).toEqual(['会計ソフトはどれがいい？', '無料の会計ソフトはある？'])
+  })
+
+  it('ほかの枠がない結果では、どちらも空', () => {
+    expect(parseSerpFeatures({ items: [organic] })).toEqual({ features: [], peopleAlsoAsk: [] })
+  })
+
+  it('形の違う結果（null・items がない・配列でない）では落ちずに空にする', () => {
+    const empty = { features: [], peopleAlsoAsk: [] }
+    expect(parseSerpFeatures(null)).toEqual(empty)
+    expect(parseSerpFeatures(undefined)).toEqual(empty)
+    expect(parseSerpFeatures('oops')).toEqual(empty)
+    expect(parseSerpFeatures({})).toEqual(empty)
+    expect(parseSerpFeatures({ items: null })).toEqual(empty)
+    expect(parseSerpFeatures({ items: { type: 'featured_snippet' } })).toEqual(empty)
+  })
+
+  it('枠の中の形の合わない要素は読み飛ばし、枠が出たことは残す', () => {
+    const parsed = parseSerpFeatures({
+      items: [
+        null,
+        42,
+        { type: 'featured_snippet', domain: 12, url: 'not a url' },
+        { type: 'people_also_ask', items: [null, { type: 'people_also_ask_element', title: 3 }] },
+        { type: 'video', items: 'x' },
+        { type: 'images', items: [{ type: 'images_element', url: null }] },
+        { type: 123 },
+      ],
+    })
+    expect(parsed.features).toEqual([
+      { kind: 'featured_snippet', domains: [] },
+      { kind: 'people_also_ask', domains: [] },
+      { kind: 'video', domains: [] },
+      { kind: 'images', domains: [] },
+    ])
+    expect(parsed.peopleAlsoAsk).toEqual([])
+  })
+
+  it('空白だけの質問は出さず、前後の空白は取る', () => {
+    const parsed = parseSerpFeatures({
+      items: [
+        {
+          type: 'people_also_ask',
+          items: [
+            { type: 'people_also_ask_element', title: '   ' },
+            { type: 'people_also_ask_element', title: '  確定申告は自分でできる？ ' },
+          ],
+        },
+      ],
+    })
+    expect(parsed.peopleAlsoAsk).toEqual(['確定申告は自分でできる？'])
+  })
+})
+
+describe('フェイクの検索結果のほかの枠', () => {
+  const hints = {
+    brand: { name: '◯◯会計', domain: 'maru.example.com' },
+    competitors: [{ name: '競合A', domain: 'kyougou-a.example' }],
+  }
+
+  it('いろいろな検索語で、ほかの枠が出る結果・出ない結果がそろい、他の人はこちらも質問の質問文も出る', () => {
+    const parsed = Array.from({ length: 40 }, (_, i) =>
+      parseSerpFeatures(buildFakeSerpResult(`検索語${i}`, hints, `seed-${i}`)),
+    )
+    for (const kind of ['featured_snippet', 'people_also_ask', 'local_pack', 'video', 'images']) {
+      expect(parsed.some((p) => p.features.some((f) => f.kind === kind))).toBe(true)
+      expect(parsed.some((p) => !p.features.some((f) => f.kind === kind))).toBe(true)
+    }
+    expect(parsed.some((p) => p.peopleAlsoAsk.length > 0)).toBe(true)
+    // 枠の中に自社のサイトが入る結果もある
+    expect(
+      parsed.some((p) => p.features.some((f) => f.domains.includes('www.maru.example.com'))),
+    ).toBe(true)
+  })
+})
