@@ -1,17 +1,30 @@
 import { analysis, prompt, response, run, type SerpMode, serpEntity, serpResult } from '@llmo/db'
 import type { LlmMode } from '@llmo/llm'
-import { and, asc, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import type { SavedRank } from '@/lib/serp-rank'
+import {
+  type AiOverviewStats,
+  type BrandSites,
+  type CitedDomain,
+  featureOwners,
+  type OwnedSerpFeature,
+  ownersOfDomains,
+  type SiteOwners,
+} from '@/lib/serp-sites'
 import { addDays, todayInTokyo, wilsonInterval } from '@/lib/stats'
 import { promptOfResponse, runDate } from './metrics'
 import { countedResponses } from './sample-responses'
+import { brandSitesOf, featuresOf, getSerpRecentInsights } from './serp-insights'
 import { inOrganization } from './tenant'
 
 /** Google の結果と AI の言及率を、直近何日分から出すか */
 export const SERP_WINDOW_DAYS = 7
 
 type Provider = 'openai' | 'gemini'
+
+/** 日本時間の日付の範囲（両端を含む） */
+type DateRange = { since: string; until: string }
 
 /** キーワード 1 つ分の、Google の検索の結果（直近でいちばん新しい日のもの） */
 export type SerpRow = {
@@ -28,12 +41,25 @@ export type SerpRow = {
   brandInAiOverview: boolean | null
   /** AI による概要に名前が出た競合の ID */
   competitorsInAiOverview: string[]
+  /**
+   * AI による概要の引用元に、自社・競合のサイトが入ったかと、引用元の数（0 なら照合できていない）。
+   * AI による概要が出なければ null
+   */
+  citedInAiOverview: (SiteOwners & { referenceCount: number }) | null
+  /** 生の結果を結果として読めたか（false なら、ほかの枠は「出なかった」ではなく「読み取れなかった」） */
+  featuresReadable: boolean
+  /** 生の結果から取り出した、ほかの枠（強調スニペットなど）と、その中の自社・競合 */
+  features: OwnedSerpFeature[]
+  /** 「他の人はこちらも質問」の質問文 */
+  peopleAlsoAsk: string[]
 }
 
 export type SerpComparisonRow = {
   promptId: string
   text: string
   serp: SerpRow | null
+  /** 直近 recentDays 日の、AI による概要が出た日と、御社が引用された日 */
+  recent: AiOverviewStats
   /** 直近の AI の回答で、自社の名前が出た割合（回答がなければ null） */
   ai: Record<Provider, { n: number; rate: number | null }>
 }
@@ -63,7 +89,7 @@ async function latestSerpResults(
   brandId: string,
   promptIds: string[],
   serpMode: SerpMode,
-  since: string,
+  range: DateRange,
 ) {
   if (promptIds.length === 0) return []
   return db
@@ -83,7 +109,8 @@ async function latestSerpResults(
         eq(prompt.brandId, brandId),
         inOrganization(prompt.brandId, organizationId),
         eq(serpResult.status, 'succeeded'),
-        gte(serpResult.searchedOn, since),
+        gte(serpResult.searchedOn, range.since),
+        lte(serpResult.searchedOn, range.until),
         serpMode === 'live' ? eq(serpResult.mode, 'live') : undefined,
       ),
     )
@@ -120,7 +147,7 @@ async function aiMentionCounts(
   brandId: string,
   promptIds: string[],
   llmMode: LlmMode,
-  since: string,
+  range: DateRange,
 ) {
   if (promptIds.length === 0) return []
   return db
@@ -140,7 +167,8 @@ async function aiMentionCounts(
         inOrganization(run.brandId, organizationId),
         inArray(response.promptId, promptIds),
         eq(response.status, 'succeeded'),
-        gte(runDate, since),
+        gte(runDate, range.since),
+        lte(runDate, range.until),
         countedResponses(llmMode),
       ),
     )
@@ -154,9 +182,15 @@ const savedRank = (e: EntityRow): SavedRank => ({
   matchedDomain: e.matchedDomain,
 })
 
+type SerpExtras = Pick<
+  SerpRow,
+  'citedInAiOverview' | 'featuresReadable' | 'features' | 'peopleAlsoAsk'
+>
+
 function toSerpRow(
   result: Awaited<ReturnType<typeof latestSerpResults>>[number],
   entities: EntityRow[],
+  extras: SerpExtras,
 ): SerpRow {
   const brand = entities.find((e) => e.entityType === 'brand')
   const competitors = entities.filter((e) => e.competitorId !== null)
@@ -171,6 +205,31 @@ function toSerpRow(
     competitorsInAiOverview: competitors
       .filter((c) => c.aiOverviewMentioned)
       .map((c) => c.competitorId as string),
+    ...extras,
+  }
+}
+
+/** 直近の結果の、引用元に入った自社・競合と、生の結果から取り出したほかの枠 */
+function serpExtras(
+  result: { id: string; aiOverviewPresent: boolean | null },
+  referenceDomains: ReadonlyMap<string, string[]>,
+  features: ReadonlyMap<
+    string,
+    { readable: boolean; features: OwnedSerpFeature[]; peopleAlsoAsk: string[] }
+  >,
+  sites: BrandSites,
+): SerpExtras {
+  const parsed = features.get(result.id)
+  return {
+    citedInAiOverview: result.aiOverviewPresent
+      ? {
+          ...ownersOfDomains(referenceDomains.get(result.id) ?? [], sites),
+          referenceCount: referenceDomains.get(result.id)?.length ?? 0,
+        }
+      : null,
+    featuresReadable: parsed?.readable ?? false,
+    features: parsed?.features ?? [],
+    peopleAlsoAsk: parsed?.peopleAlsoAsk ?? [],
   }
 }
 
@@ -184,41 +243,84 @@ export async function getSerpComparison(
   brandId: string,
   modes: { serpMode: SerpMode; llmMode: LlmMode },
   options: { today?: string } = {},
-): Promise<{ windowDays: number; rows: SerpComparisonRow[] }> {
+): Promise<SerpComparison> {
   const today = options.today ?? todayInTokyo()
   const since = addDays(today, -(SERP_WINDOW_DAYS - 1))
-  const prompts = await keywordPromptsOf(organizationId, brandId)
-  const promptIds = prompts.map((p) => p.id)
-  const [results, counts] = await Promise.all([
-    latestSerpResults(organizationId, brandId, promptIds, modes.serpMode, since),
-    aiMentionCounts(organizationId, brandId, promptIds, modes.llmMode, since),
+  const [prompts, sites] = await Promise.all([
+    keywordPromptsOf(organizationId, brandId),
+    brandSitesOf(organizationId, brandId),
   ])
-  const entities = await entitiesOf(
-    organizationId,
-    brandId,
-    results.map((r) => r.id),
+  const promptIds = sites ? prompts.map((p) => p.id) : []
+  const brandSites = sites ?? { brandDomain: null, competitors: [] }
+  const [results, counts, insights] = await Promise.all([
+    latestSerpResults(organizationId, brandId, promptIds, modes.serpMode, { since, until: today }),
+    aiMentionCounts(organizationId, brandId, promptIds, modes.llmMode, { since, until: today }),
+    getSerpRecentInsights(organizationId, brandId, {
+      promptIds,
+      sites: brandSites,
+      serpMode: modes.serpMode,
+      today,
+    }),
+  ])
+  const resultIds = results.map((r) => r.id)
+  const [entities, rawFeatures] = await Promise.all([
+    entitiesOf(organizationId, brandId, resultIds),
+    featuresOf(organizationId, brandId, resultIds),
+  ])
+  const features = new Map(
+    [...rawFeatures].map(([id, f]) => [
+      id,
+      {
+        readable: f.readable,
+        features: featureOwners(f.features, brandSites),
+        peopleAlsoAsk: f.peopleAlsoAsk,
+      },
+    ]),
   )
+  const noStats: AiOverviewStats = {
+    days: 0,
+    aiOverviewDays: 0,
+    citableDays: 0,
+    brandCitedDays: 0,
+  }
 
-  const rows = prompts.map((p): SerpComparisonRow => {
-    const result = results.find((r) => r.promptId === p.id)
-    const ai = (provider: Provider) => {
-      const row = counts.find((c) => c.promptId === p.id && c.provider === provider)
-      const n = row?.n ?? 0
-      return { n, rate: wilsonInterval(row?.mentioned ?? 0, n).rate }
-    }
-    return {
-      promptId: p.id,
-      text: p.text,
-      serp: result
-        ? toSerpRow(
-            result,
-            entities.filter((e) => e.serpResultId === result.id),
-          )
-        : null,
-      ai: { openai: ai('openai'), gemini: ai('gemini') },
-    }
-  })
-  return { windowDays: SERP_WINDOW_DAYS, rows }
+  const rows = prompts
+    .filter((p) => promptIds.includes(p.id))
+    .map((p): SerpComparisonRow => {
+      const result = results.find((r) => r.promptId === p.id)
+      const ai = (provider: Provider) => {
+        const row = counts.find((c) => c.promptId === p.id && c.provider === provider)
+        const n = row?.n ?? 0
+        return { n, rate: wilsonInterval(row?.mentioned ?? 0, n).rate }
+      }
+      return {
+        promptId: p.id,
+        text: p.text,
+        serp: result
+          ? toSerpRow(
+              result,
+              entities.filter((e) => e.serpResultId === result.id),
+              serpExtras(result, insights.referenceDomains, features, brandSites),
+            )
+          : null,
+        recent: insights.byPrompt.get(p.id) ?? noStats,
+        ai: { openai: ai('openai'), gemini: ai('gemini') },
+      }
+    })
+  return {
+    windowDays: SERP_WINDOW_DAYS,
+    recentDays: insights.windowDays,
+    rows,
+    citedDomains: insights.citedDomains,
+  }
 }
 
-export type SerpComparison = Awaited<ReturnType<typeof getSerpComparison>>
+export type SerpComparison = {
+  /** 一覧の順位・AI の言及率を、直近何日分から出したか */
+  windowDays: number
+  /** AI による概要の割合・引用元のランキングを、直近何日分から出したか */
+  recentDays: number
+  rows: SerpComparisonRow[]
+  /** AI による概要でよく引用されているドメイン（直近 recentDays 日、キーワードをまたいで） */
+  citedDomains: CitedDomain[]
+}

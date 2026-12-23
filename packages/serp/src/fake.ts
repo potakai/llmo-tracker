@@ -24,6 +24,24 @@ const AI_OVERVIEW_RATE = 0.6
 const ASYNC_RATE = 0.5
 /** AI による概要の本文に、自社・競合の名前が出る割合 */
 const NAMED_RATE = 0.5
+/** ほかの枠が出る割合 */
+const FEATURE_RATES = {
+  featuredSnippet: 0.4,
+  peopleAlsoAsk: 0.7,
+  localPack: 0.3,
+  video: 0.4,
+  images: 0.3,
+} as const
+/** 「他の人はこちらも質問」の質問文のひな形（{word} に検索語の最初の単語が入る） */
+const QUESTION_TEMPLATES = [
+  '{word}はどれがいい？',
+  '{word}の選び方は？',
+  '{word}で無料のものはある？',
+  '{word}の料金の相場はいくら？',
+  '{word}は初心者でも使える？',
+]
+const QUESTION_COUNT = 3
+const LOCAL_DOMAINS = ['zeirishi-office.example', 'kaikei-jimusho.example']
 
 /** 文字列から決まる乱数（同じ入力なら同じ結果） */
 export function seededRandom(seed: string): () => number {
@@ -101,6 +119,8 @@ export function buildFakeSerpResult(
     })
   }
 
+  items.push(...fakeFeatureItems(keyword, sites, random))
+
   return {
     keyword,
     type: 'organic',
@@ -111,6 +131,83 @@ export function buildFakeSerpResult(
     items_count: items.length,
     items,
   }
+}
+
+/** 強調スニペット・他の人はこちらも質問・ローカルパック・動画・画像を、ときどき出す */
+function fakeFeatureItems(keyword: string, sites: readonly Site[], random: () => number) {
+  const items: unknown[] = []
+  const pick = () => sites[Math.floor(random() * Math.min(sites.length, 3))]
+  const page = (site: Site | undefined, path: string) =>
+    site ? { domain: `www.${site.domain}`, url: `https://www.${site.domain}/${path}` } : {}
+  if (random() < FEATURE_RATES.featuredSnippet) {
+    const site = pick()
+    items.push({
+      type: 'featured_snippet',
+      rank_group: 1,
+      rank_absolute: 1,
+      ...page(site, 'guide'),
+      title: `${site?.name ?? keyword} のガイド`,
+      description: `「${keyword}」の答えを抜き出した部分です。`,
+    })
+  }
+  if (random() < FEATURE_RATES.peopleAlsoAsk) {
+    const word = keyword.split(/\s+/)[0] ?? keyword
+    const questions = shuffle(QUESTION_TEMPLATES, random).slice(0, QUESTION_COUNT)
+    items.push({
+      type: 'people_also_ask',
+      rank_group: 1,
+      rank_absolute: 4,
+      items: questions.map((template) => ({
+        type: 'people_also_ask_element',
+        title: template.replace('{word}', word),
+        expanded_element: [
+          {
+            type: 'people_also_ask_expanded_element',
+            ...page(pick(), 'faq'),
+            title: 'よくある質問',
+          },
+        ],
+      })),
+    })
+  }
+  if (random() < FEATURE_RATES.localPack) {
+    items.push(
+      ...LOCAL_DOMAINS.map((domain) => ({
+        type: 'local_pack',
+        rank_group: 1,
+        rank_absolute: 6,
+        title: domain,
+        domain,
+        url: `https://${domain}/`,
+        is_paid: false,
+      })),
+    )
+  }
+  if (random() < FEATURE_RATES.video) {
+    items.push({
+      type: 'video',
+      rank_group: 1,
+      rank_absolute: 8,
+      items: [
+        {
+          type: 'video_element',
+          source: 'YouTube',
+          title: `${keyword} の使い方`,
+          url: 'https://www.youtube.com/watch?v=fake',
+        },
+      ],
+    })
+  }
+  if (random() < FEATURE_RATES.images) {
+    const site = pick()
+    items.push({
+      type: 'images',
+      rank_group: 1,
+      rank_absolute: 9,
+      items: [{ type: 'images_element', alt: keyword, url: page(site, 'screens').url ?? null }],
+    })
+  }
+  return items
 }
 
 function shuffle<T>(list: readonly T[], random: () => number): T[] {

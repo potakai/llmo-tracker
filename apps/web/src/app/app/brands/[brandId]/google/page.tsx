@@ -1,9 +1,15 @@
 import Link from 'next/link'
 import { PROVIDER_LABEL, percent } from '@/components/labels'
+import { ownerNames, siteMatchText } from '@/components/serp-labels'
 import { loadSerpPolicy } from '@/lib/live-policies'
+import { peopleAlsoAskQuestions } from '@/lib/people-also-ask'
 import { brandRankState, competitorRankState, type RankState, rankLabel } from '@/lib/serp-rank'
 import { loadBrandForPage } from '@/server/brand-page'
 import { getSerpComparison, type SerpComparisonRow, type SerpRow } from '@/server/queries/serp'
+import { MAX_ACTIVE_PROMPTS } from '@/server/schemas/brand'
+import { CitedDomains } from './cited-domains'
+import { PeopleAlsoAsk } from './people-also-ask'
+import { SerpFeaturesTable } from './serp-features-table'
 
 type Competitor = { id: string; name: string; domain: string | null }
 
@@ -14,11 +20,13 @@ type Competitor = { id: string; name: string; domain: string | null }
 export default async function GooglePage({ params }: { params: Promise<{ brandId: string }> }) {
   const { organizationId, brand, isDemo, llmMode } = await loadBrandForPage((await params).brandId)
   const serpMode = (await loadSerpPolicy(organizationId)).modeFor(organizationId)
-  const { windowDays, rows } = await getSerpComparison(organizationId, brand.id, {
-    serpMode,
-    llmMode,
-  })
+  const { windowDays, recentDays, rows, citedDomains } = await getSerpComparison(
+    organizationId,
+    brand.id,
+    { serpMode, llmMode },
+  )
   const settingsHref = `/app/brands/${brand.id}/settings`
+  const isFull = brand.prompts.length >= MAX_ACTIVE_PROMPTS
 
   return (
     <div className="flex flex-col gap-6">
@@ -54,7 +62,38 @@ export default async function GooglePage({ params }: { params: Promise<{ brandId
           で、種類が「キーワード」の質問を追加すると、Google での結果を毎朝取ります。
         </p>
       ) : (
-        <ComparisonTable rows={rows} competitors={brand.competitors} brandDomain={brand.domain} />
+        <>
+          <ComparisonTable
+            rows={rows}
+            competitors={brand.competitors}
+            brandDomain={brand.domain}
+            recentDays={recentDays}
+          />
+          <CitedDomains
+            domains={citedDomains}
+            competitors={brand.competitors}
+            recentDays={recentDays}
+          />
+          <SerpFeaturesTable
+            rows={rows}
+            sites={{ brandDomain: brand.domain, competitors: brand.competitors }}
+          />
+          <PeopleAlsoAsk
+            brandId={brand.id}
+            questions={peopleAlsoAskQuestions(
+              rows,
+              brand.prompts.map((p) => p.text),
+            )}
+            hasUnreadable={rows.some((r) => r.serp?.featuresReadable === false)}
+            disabledReason={
+              isDemo
+                ? 'デモでは質問を追加できません'
+                : isFull
+                  ? `質問は${MAX_ACTIVE_PROMPTS}個までです。設定で使っていない質問をアーカイブすると追加できます`
+                  : undefined
+            }
+          />
+        </>
       )}
 
       <p className="max-w-3xl text-xs leading-relaxed text-ink-soft">
@@ -62,7 +101,9 @@ export default async function GooglePage({ params }: { params: Promise<{ brandId
         件を取っていますが、AI による概要などが枠を使うと、自然検索は 10
         件より少なくなります。見つからないときは、その日に取れた件数（例：上位 9
         位まで）に入っていない、と出しています。「AI による概要」は、検索結果の上に出る AI
-        のまとめです。名前が出たかどうかは、AI の回答と同じ方法で判定しています。
+        のまとめです。名前が出たかどうかは、AI の回答と同じ方法で判定しています。「引用元」は、AI
+        による概要が参考にしたページで、www. やサブドメイン（blog.example.co.jp
+        など）も同じサイトとして数えています。
       </p>
     </div>
   )
@@ -100,8 +141,9 @@ function ComparisonTable(props: {
   rows: SerpComparisonRow[]
   competitors: Competitor[]
   brandDomain: string | null
+  recentDays: number
 }) {
-  const { rows, competitors, brandDomain } = props
+  const { rows, competitors, brandDomain, recentDays } = props
   return (
     <div className="overflow-x-auto rounded-[var(--radius-box)] border border-rule bg-surface">
       <table className="w-full text-left text-sm" aria-label="Google との比較">
@@ -116,6 +158,13 @@ function ComparisonTable(props: {
             ))}
             <th className="px-4 py-2 font-medium">Google の AI による概要</th>
             <th className="px-4 py-2 font-medium">AI による概要に出た名前</th>
+            <th className="px-4 py-2 font-medium">AI による概要の引用元に入ったサイト</th>
+            <th className="px-4 py-2 text-right font-medium">
+              直近{recentDays}日で AI による概要が出た割合
+            </th>
+            <th className="px-4 py-2 text-right font-medium">
+              直近{recentDays}日で御社が引用された割合
+            </th>
             {(['openai', 'gemini'] as const).map((p) => (
               <th key={p} className="px-4 py-2 text-right font-medium">
                 {PROVIDER_LABEL[p]}で名前が出た割合
@@ -137,10 +186,11 @@ function ComparisonTable(props: {
               {row.serp ? (
                 <SerpCells serp={row.serp} competitors={competitors} brandDomain={brandDomain} />
               ) : (
-                <td colSpan={competitors.length + 3} className="px-4 py-2 text-ink-soft">
+                <td colSpan={competitors.length + 4} className="px-4 py-2 text-ink-soft">
                   まだ結果がありません（毎朝取ります）
                 </td>
               )}
+              <RecentCells recent={row.recent} brandDomain={brandDomain} />
               {(['openai', 'gemini'] as const).map((p) => (
                 <td key={p} className="num px-4 py-2 text-right">
                   {percent(row.ai[p].rate)}
@@ -161,10 +211,20 @@ function SerpCells(props: {
   brandDomain: string | null
 }) {
   const { serp, competitors } = props
-  const names = [
-    ...(serp.brandInAiOverview ? ['御社'] : []),
-    ...competitors.filter((c) => serp.competitorsInAiOverview.includes(c.id)).map((c) => c.name),
-  ]
+  const names = ownerNames(
+    { brand: serp.brandInAiOverview === true, competitorIds: serp.competitorsInAiOverview },
+    competitors,
+  )
+  const cited = serp.citedInAiOverview
+    ? siteMatchText(
+        serp.citedInAiOverview,
+        { brandDomain: props.brandDomain, competitors },
+        {
+          siteCount: serp.citedInAiOverview.referenceCount,
+          unreadable: '引用元のサイトを読み取れなかった',
+        },
+      )
+    : null
   return (
     <>
       <RankCell state={brandRankState(serp, props.brandDomain)} isOwn />
@@ -184,6 +244,51 @@ function SerpCells(props: {
           names.join('、')
         ) : (
           <span className="text-ink-soft">御社・競合とも出なかった</span>
+        )}
+      </td>
+      <td className="px-4 py-2">
+        {!cited ? (
+          <span className="text-ink-soft">—</span>
+        ) : (
+          <>
+            {cited.text}
+            {cited.note && <span className="block text-xs text-ink-soft">{cited.note}</span>}
+          </>
+        )}
+      </td>
+    </>
+  )
+}
+
+/** 直近の、AI による概要が出た割合と、御社が引用された割合 */
+function RecentCells(props: { recent: SerpComparisonRow['recent']; brandDomain: string | null }) {
+  const { days, aiOverviewDays, citableDays, brandCitedDays } = props.recent
+  return (
+    <>
+      <td className="num px-4 py-2 text-right">
+        {days === 0 ? (
+          <span className="text-ink-soft">—</span>
+        ) : (
+          <>
+            {percent(aiOverviewDays / days)}
+            <span className="block text-xs text-ink-soft">
+              {days} 日のうち {aiOverviewDays} 日
+            </span>
+          </>
+        )}
+      </td>
+      <td className="num px-4 py-2 text-right">
+        {!props.brandDomain ? (
+          <span className="text-xs text-ink-soft">ドメイン未設定</span>
+        ) : citableDays === 0 ? (
+          <span className="text-ink-soft">—</span>
+        ) : (
+          <>
+            {percent(brandCitedDays / citableDays)}
+            <span className="block text-xs text-ink-soft">
+              引用元が取れた {citableDays} 日のうち {brandCitedDays} 日
+            </span>
+          </>
         )}
       </td>
     </>

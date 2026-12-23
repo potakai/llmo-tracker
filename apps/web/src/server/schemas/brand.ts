@@ -40,7 +40,14 @@ export const competitorInput = z.object({
   domain: domainSchema.optional(),
 })
 
-export const promptText = z.string().trim().min(1, { error: '必須です' }).max(500)
+/** 質問の文面の最大の長さ */
+export const MAX_PROMPT_TEXT_LENGTH = 500
+
+export const promptText = z
+  .string()
+  .trim()
+  .min(1, { error: '必須です' })
+  .max(MAX_PROMPT_TEXT_LENGTH)
 
 export const promptKind = z.enum(PROMPT_KINDS, { error: '質問の種類が正しくありません' })
 
