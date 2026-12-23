@@ -59,8 +59,12 @@ export async function saveSerp(
   await collectSerpResults(deps, date, unlimited)
 }
 
-/** キーワードの質問を持つブランドを登録して 1 回計測し、今日の Google の結果を保存する */
-export async function setupBrandWithSerp(name: string, mode: SerpMode = 'fake') {
+/** キーワードの質問を持つブランドを登録して 1 回計測し、その日（既定は今日）の Google の結果を保存する */
+export async function setupBrandWithSerp(
+  name: string,
+  mode: SerpMode = 'fake',
+  date: string = todayInTokyo(),
+) {
   const client = new TestClient()
   await client.signUp(name)
   const org = await client.createOrganization(`${name} Inc`)
@@ -82,6 +86,6 @@ export async function setupBrandWithSerp(name: string, mode: SerpMode = 'fake') 
   }
   await client.post(`/api/brands/${brand.id}/runs`, {})
   const keyword = brand.prompts.find((p) => p.text === '会計ソフト おすすめ')!
-  await saveSerp(keyword.id, mode, todayInTokyo())
+  await saveSerp(keyword.id, mode, date)
   return { client, organizationId: org.json.id as string, brand, keywordId: keyword.id }
 }

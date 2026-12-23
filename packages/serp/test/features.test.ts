@@ -155,7 +155,7 @@ describe('parseSerpFeatures', () => {
     const many = Array.from({ length: 150_000 }, (_, i) => ({
       type: 'people_also_ask_element',
       title: `質問${i % 3}`,
-      expanded_element: [{ domain: `s${i % 2}.example` }],
+      expanded_element: [{ type: 'people_also_ask_expanded_element', domain: `s${i % 2}.example` }],
     }))
     const parsed = parseSerpFeatures({ items: [{ type: 'people_also_ask', items: many }] })
     expect(parsed.peopleAlsoAsk).toEqual(['質問0', '質問1', '質問2'])
@@ -170,16 +170,54 @@ describe('parseSerpFeatures', () => {
         {
           type: 'video',
           items: [
-            { domain: 'garbage /.example.com' },
-            { domain: 'evil.test/maru.example.com', url: 'https://ok.example/v' },
-            { domain: 'user@maru.example.com' },
-            { domain: 'WWW.Good.Example.' },
+            { type: 'video_element', domain: 'garbage /.example.com' },
+            {
+              type: 'video_element',
+              domain: 'evil.test/maru.example.com',
+              url: 'https://ok.example/v',
+            },
+            { type: 'video_element', domain: 'user@maru.example.com' },
+            { type: 'video_element', domain: 'WWW.Good.Example.' },
           ],
         },
       ],
     })
     expect(parsed.features).toEqual([
       { kind: 'video', domains: ['ok.example', 'www.good.example'] },
+    ])
+  })
+
+  it('枠ごとに決まった種類の要素だけを読み、知らない種類の要素のサイトは数えない', () => {
+    const parsed = parseSerpFeatures({
+      items: [
+        {
+          type: 'images',
+          items: [
+            { type: 'unknown', url: 'https://maru.example.com/' },
+            { type: 'images_element', url: 'https://hikaku.example/a' },
+          ],
+        },
+        {
+          type: 'people_also_ask',
+          items: [
+            {
+              type: 'people_also_ask_element',
+              title: 'どれがいい？',
+              expanded_element: [
+                { type: 'related_link', url: 'https://maru.example.com/' },
+                { type: 'people_also_ask_expanded_element', url: 'https://a.example/' },
+              ],
+            },
+          ],
+        },
+        // 子要素を持つ枠の、項目そのものの domain は数えない
+        { type: 'video', domain: 'maru.example.com', items: [] },
+      ],
+    })
+    expect(parsed.features).toEqual([
+      { kind: 'images', domains: ['hikaku.example'] },
+      { kind: 'people_also_ask', domains: ['a.example'] },
+      { kind: 'video', domains: [] },
     ])
   })
 

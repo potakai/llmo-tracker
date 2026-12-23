@@ -74,16 +74,41 @@ export function parseSerpFeatures(result: unknown): ParsedSerpFeatures {
   }
 }
 
-/** 項目そのもののサイトと、中の要素（items・expanded_element）のサイト */
-function domainsOf(item: z.infer<typeof featureItemSchema>): string[] {
-  const own = siteHost(item)
-  const children = arrayOf(item.items).flatMap((child) => {
-    const paa = peopleAlsoAskElementSchema.safeParse(child)
-    if (paa.success) return arrayOf(paa.data.expanded_element).map(siteHost)
-    return [siteHost(child)]
-  })
-  return [own, ...children].filter((d): d is string => d !== null)
+/**
+ * 枠の中のサイトをどこから読むか。
+ * - own：項目そのものの domain / url（お店 1 件ごと・強調スニペットのように、項目が 1 つのサイトのもの）
+ * - children：items の中の、決まった種類の要素だけ（知らない種類の要素は、別の意味のリンクかもしれないので数えない）
+ */
+const SITE_SOURCE: Record<SerpFeatureKind, { own: boolean; childType: string | null }> = {
+  featured_snippet: { own: true, childType: null },
+  local_pack: { own: true, childType: null },
+  people_also_ask: { own: false, childType: 'people_also_ask_element' },
+  video: { own: false, childType: 'video_element' },
+  images: { own: false, childType: 'images_element' },
+  top_stories: { own: false, childType: 'top_stories_element' },
 }
+
+/** 「他の人はこちらも質問」の答えの、ページの要素（AI による概要の答えなど、ほかの種類は数えない） */
+const PAA_EXPANDED_TYPE = 'people_also_ask_expanded_element'
+
+function domainsOf(item: z.infer<typeof featureItemSchema>): string[] {
+  const source = SITE_SOURCE[item.type]
+  const own = source.own ? [siteHost(item)] : []
+  const children = arrayOf(item.items)
+    .filter((child) => typeOf(child) === source.childType)
+    .flatMap((child) => {
+      if (item.type !== 'people_also_ask') return [siteHost(child)]
+      const paa = peopleAlsoAskElementSchema.safeParse(child)
+      if (!paa.success) return []
+      return arrayOf(paa.data.expanded_element)
+        .filter((e) => typeOf(e) === PAA_EXPANDED_TYPE)
+        .map(siteHost)
+    })
+  return [...own, ...children].filter((d): d is string => d !== null)
+}
+
+const typeOf = (value: unknown): unknown =>
+  typeof value === 'object' && value !== null ? (value as { type?: unknown }).type : undefined
 
 function questionsOf(items: unknown): string[] {
   return arrayOf(items).flatMap((child) => {

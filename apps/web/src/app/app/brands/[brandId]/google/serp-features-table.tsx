@@ -78,7 +78,10 @@ function FeatureCell(props: {
   const { feature } = props
   if (!feature) return <td className="px-4 py-2 text-ink-soft">出なかった</td>
   // 補足（ドメイン未設定）は表の下にまとめて出すので、セルには出さない
-  const { text } = siteMatchText(feature, props.sites)
+  const { text } = siteMatchText(feature, props.sites, {
+    siteCount: feature.domains.length,
+    unreadable: '中のサイトを読み取れなかった',
+  })
   return (
     <td className="px-4 py-2">
       出た

@@ -42,7 +42,13 @@ const RAW_WITH_FEATURES = {
         {
           type: 'people_also_ask_element',
           title: '会計ソフトはどれがいい？',
-          expanded_element: [{ domain: 'blog.a.example', url: 'https://blog.a.example/' }],
+          expanded_element: [
+            {
+              type: 'people_also_ask_expanded_element',
+              domain: 'blog.a.example',
+              url: 'https://blog.a.example/',
+            },
+          ],
         },
         { type: 'people_also_ask_element', title: '無料の会計ソフトはある？' },
       ],
@@ -63,15 +69,50 @@ describe('Google との比較：AI による概要の引用元', () => {
     // 今日：引用元は www.maru.example.com（御社）
     const today = await getSerpComparison(organizationId, brand.id, FAKE_MODES)
     expect(rowOf(today.rows, keywordId)).toMatchObject({
-      serp: { citedInAiOverview: { brand: true, competitorIds: [] } },
+      serp: { citedInAiOverview: { brand: true, competitorIds: [], referenceCount: 1 } },
     })
 
     // 明日：引用元は blog.a.example（競合A）
     await saveSerp(keywordId, 'fake', tomorrow, COMPETITOR_CITED)
     const next = await getSerpComparison(organizationId, brand.id, FAKE_MODES, { today: tomorrow })
     expect(rowOf(next.rows, keywordId)).toMatchObject({
-      serp: { citedInAiOverview: { brand: false, competitorIds: [competitorA.id] } },
+      serp: {
+        citedInAiOverview: { brand: false, competitorIds: [competitorA.id], referenceCount: 2 },
+      },
     })
+  })
+
+  it('AI による概要が出たのに引用元が 1 つもない結果では、引用元の数が 0 と分かる', async () => {
+    const { organizationId, brand, keywordId } = await setupBrandWithSerp('serp-cited-empty')
+    const tomorrow = addDays(todayInTokyo(), 1)
+    await saveSerp(keywordId, 'fake', tomorrow, {
+      organic: SERP.organic,
+      aiOverview: { asynchronous: false, text: '会計ソフトは比べて選びましょう。', references: [] },
+    })
+
+    const result = await getSerpComparison(organizationId, brand.id, FAKE_MODES, {
+      today: tomorrow,
+    })
+
+    expect(rowOf(result.rows, keywordId)?.serp?.citedInAiOverview).toEqual({
+      brand: false,
+      competitorIds: [],
+      referenceCount: 0,
+    })
+  })
+
+  it('指定した日より後の結果は、直近の結果にも 30 日の割合にも入れない', async () => {
+    const { organizationId, brand, keywordId } = await setupBrandWithSerp('serp-future')
+    const today = todayInTokyo()
+    await saveSerp(keywordId, 'fake', addDays(today, 1), NO_OVERVIEW)
+    await saveSerp(keywordId, 'fake', addDays(today, 2), COMPETITOR_CITED)
+
+    const result = await getSerpComparison(organizationId, brand.id, FAKE_MODES, { today })
+
+    const row = rowOf(result.rows, keywordId)
+    expect(row?.serp?.searchedOn).toBe(today)
+    expect(row?.recent).toEqual({ days: 1, aiOverviewDays: 1, brandCitedDays: 1 })
+    expect(result.citedDomains.map((d) => d.domain)).toEqual(['maru.example.com'])
   })
 
   it('AI による概要が出なかった結果では、引用元の判定は null', async () => {

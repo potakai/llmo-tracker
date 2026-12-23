@@ -53,7 +53,10 @@ export function siteMatchText(
     brandDomain: string | null
     competitors: readonly { id: string; name: string; domain: string | null }[]
   },
+  /** 中のサイトを何件読み取れたか。0 なら照合できないので、unreadable の文言を出す */
+  readable: { siteCount: number; unreadable: string } = { siteCount: 1, unreadable: '' },
 ): SiteMatchText {
+  if (readable.siteCount === 0) return { text: readable.unreadable }
   const unchecked = [
     ...(sites.brandDomain ? [] : ['御社']),
     ...sites.competitors.filter((c) => !c.domain).map((c) => c.name),

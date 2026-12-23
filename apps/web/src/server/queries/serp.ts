@@ -1,6 +1,6 @@
 import { analysis, prompt, response, run, type SerpMode, serpEntity, serpResult } from '@llmo/db'
 import type { LlmMode } from '@llmo/llm'
-import { and, asc, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import type { SavedRank } from '@/lib/serp-rank'
 import {
@@ -23,6 +23,9 @@ export const SERP_WINDOW_DAYS = 7
 
 type Provider = 'openai' | 'gemini'
 
+/** 日本時間の日付の範囲（両端を含む） */
+type DateRange = { since: string; until: string }
+
 /** キーワード 1 つ分の、Google の検索の結果（直近でいちばん新しい日のもの） */
 export type SerpRow = {
   searchedOn: string
@@ -38,8 +41,11 @@ export type SerpRow = {
   brandInAiOverview: boolean | null
   /** AI による概要に名前が出た競合の ID */
   competitorsInAiOverview: string[]
-  /** AI による概要の引用元に、自社・競合のサイトが入ったか（AI による概要が出なければ null） */
-  citedInAiOverview: SiteOwners | null
+  /**
+   * AI による概要の引用元に、自社・競合のサイトが入ったかと、引用元の数（0 なら照合できていない）。
+   * AI による概要が出なければ null
+   */
+  citedInAiOverview: (SiteOwners & { referenceCount: number }) | null
   /** 生の結果から取り出した、ほかの枠（強調スニペットなど）と、その中の自社・競合 */
   features: OwnedSerpFeature[]
   /** 「他の人はこちらも質問」の質問文 */
@@ -81,7 +87,7 @@ async function latestSerpResults(
   brandId: string,
   promptIds: string[],
   serpMode: SerpMode,
-  since: string,
+  range: DateRange,
 ) {
   if (promptIds.length === 0) return []
   return db
@@ -101,7 +107,8 @@ async function latestSerpResults(
         eq(prompt.brandId, brandId),
         inOrganization(prompt.brandId, organizationId),
         eq(serpResult.status, 'succeeded'),
-        gte(serpResult.searchedOn, since),
+        gte(serpResult.searchedOn, range.since),
+        lte(serpResult.searchedOn, range.until),
         serpMode === 'live' ? eq(serpResult.mode, 'live') : undefined,
       ),
     )
@@ -138,7 +145,7 @@ async function aiMentionCounts(
   brandId: string,
   promptIds: string[],
   llmMode: LlmMode,
-  since: string,
+  range: DateRange,
 ) {
   if (promptIds.length === 0) return []
   return db
@@ -158,7 +165,8 @@ async function aiMentionCounts(
         inOrganization(run.brandId, organizationId),
         inArray(response.promptId, promptIds),
         eq(response.status, 'succeeded'),
-        gte(runDate, since),
+        gte(runDate, range.since),
+        lte(runDate, range.until),
         countedResponses(llmMode),
       ),
     )
@@ -206,7 +214,10 @@ function serpExtras(
   const parsed = features.get(result.id)
   return {
     citedInAiOverview: result.aiOverviewPresent
-      ? ownersOfDomains(referenceDomains.get(result.id) ?? [], sites)
+      ? {
+          ...ownersOfDomains(referenceDomains.get(result.id) ?? [], sites),
+          referenceCount: referenceDomains.get(result.id)?.length ?? 0,
+        }
       : null,
     features: parsed?.features ?? [],
     peopleAlsoAsk: parsed?.peopleAlsoAsk ?? [],
@@ -233,8 +244,8 @@ export async function getSerpComparison(
   const promptIds = sites ? prompts.map((p) => p.id) : []
   const brandSites = sites ?? { brandDomain: null, competitors: [] }
   const [results, counts, insights] = await Promise.all([
-    latestSerpResults(organizationId, brandId, promptIds, modes.serpMode, since),
-    aiMentionCounts(organizationId, brandId, promptIds, modes.llmMode, since),
+    latestSerpResults(organizationId, brandId, promptIds, modes.serpMode, { since, until: today }),
+    aiMentionCounts(organizationId, brandId, promptIds, modes.llmMode, { since, until: today }),
     getSerpRecentInsights(organizationId, brandId, {
       promptIds,
       sites: brandSites,

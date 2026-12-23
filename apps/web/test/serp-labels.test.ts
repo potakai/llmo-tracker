@@ -48,4 +48,14 @@ describe('siteMatchText', () => {
       ),
     ).toEqual({ text: 'ドメイン未設定のため照合していません' })
   })
+
+  it('枠や引用元の中のサイトを 1 つも読み取れなければ、「入らなかった」とは言わない', () => {
+    expect(
+      siteMatchText(
+        { brand: false, competitorIds: [] },
+        { brandDomain: 'm.example', competitors },
+        { siteCount: 0, unreadable: '引用元のサイトを読み取れなかった' },
+      ),
+    ).toEqual({ text: '引用元のサイトを読み取れなかった' })
+  })
 })

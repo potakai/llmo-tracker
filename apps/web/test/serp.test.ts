@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { db } from '@/lib/db'
 import { brandRankState, competitorRankState } from '@/lib/serp-rank'
-import { todayInTokyo } from '@/lib/stats'
+import { addDays, todayInTokyo } from '@/lib/stats'
 import { getSerpComparison } from '@/server/queries/serp'
 import { TestClient } from './helpers'
 import { saveSerp, setupBrandWithSerp } from './serp-helpers'
@@ -47,10 +47,14 @@ describe('GET /api/brands/:brandId/serp（Google との比較）', () => {
   })
 
   it('設定で競合のドメインを保存すると、次の検索結果からその競合の順位も照合される', async () => {
-    const { client, brand, keywordId } = await setupBrandWithSerp('serp-competitor-domain')
+    // 昨日の結果を保存しておき、ドメインを入れたあとの今日の検索として保存する
+    const today = todayInTokyo()
+    const { client, brand, keywordId } = await setupBrandWithSerp(
+      'serp-competitor-domain',
+      'fake',
+      addDays(today, -1),
+    )
     const competitorB = brand.competitors.find((c) => c.name === '競合B')!
-    // 今日の結果は保存済みなので、次の日の検索として保存する
-    const tomorrow = todayInTokyo(new Date(Date.now() + 24 * 60 * 60 * 1000))
 
     // 1 位の hikaku.example を、競合B のサイトとして登録する（入力の形はそろえて保存される）
     const patched = await client.request(
@@ -59,11 +63,11 @@ describe('GET /api/brands/:brandId/serp（Google との比較）', () => {
       { domain: 'https://www.hikaku.example/' },
     )
     expect(patched.json.competitor.domain).toBe('hikaku.example')
-    await saveSerp(keywordId, 'fake', tomorrow)
+    await saveSerp(keywordId, 'fake', today)
 
     const res = await client.get(`/api/brands/${brand.id}/serp`)
     const row = res.json.rows.find((r: { promptId: string }) => r.promptId === keywordId)
-    expect(row.serp.searchedOn).toBe(tomorrow)
+    expect(row.serp.searchedOn).toBe(today)
     expect(row.serp.competitorRanks[competitorB.id]).toEqual({
       rank: 1,
       matchedDomain: 'hikaku.example',
@@ -71,9 +75,14 @@ describe('GET /api/brands/:brandId/serp（Google との比較）', () => {
   })
 
   it('設定済みの競合のドメインを別の順位のドメインに変えると、次の検索結果の順位が変わる', async () => {
-    const { client, brand, keywordId } = await setupBrandWithSerp('serp-domain-change')
+    const today = todayInTokyo()
+    const yesterday = addDays(today, -1)
+    const { client, brand, keywordId } = await setupBrandWithSerp(
+      'serp-domain-change',
+      'fake',
+      yesterday,
+    )
     const competitorA = brand.competitors.find((c) => c.name === '競合A')!
-    const tomorrow = todayInTokyo(new Date(Date.now() + 24 * 60 * 60 * 1000))
     const rankOf = async () => {
       const res = await client.get(`/api/brands/${brand.id}/serp`)
       const row = res.json.rows.find((r: { promptId: string }) => r.promptId === keywordId)
@@ -82,15 +91,15 @@ describe('GET /api/brands/:brandId/serp（Google との比較）', () => {
         rank: row.serp.competitorRanks[competitorA.id].rank,
       }
     }
-    // 今日の結果では a.example の 5 位
-    expect(await rankOf()).toEqual({ searchedOn: todayInTokyo(), rank: 5 })
+    // 昨日の結果では a.example の 5 位
+    expect(await rankOf()).toEqual({ searchedOn: yesterday, rank: 5 })
 
     await client.request('PATCH', `/api/brands/${brand.id}/competitors/${competitorA.id}`, {
       domain: 'hikaku.example',
     })
-    await saveSerp(keywordId, 'fake', tomorrow)
+    await saveSerp(keywordId, 'fake', today)
 
-    expect(await rankOf()).toEqual({ searchedOn: tomorrow, rank: 1 })
+    expect(await rankOf()).toEqual({ searchedOn: today, rank: 1 })
   })
 
   it('結果を保存したあとに追加した競合は、保存済みの結果に順位のキーがない（画面では「未計測」）', async () => {
@@ -120,15 +129,19 @@ describe('GET /api/brands/:brandId/serp（Google との比較）', () => {
   })
 
   it('自然検索の件数は、その日の結果で取れた件数になる（0 件なら 0）', async () => {
-    const { client, brand, keywordId } = await setupBrandWithSerp('serp-no-results')
-    const tomorrow = todayInTokyo(new Date(Date.now() + 24 * 60 * 60 * 1000))
+    const today = todayInTokyo()
+    const { client, brand, keywordId } = await setupBrandWithSerp(
+      'serp-no-results',
+      'fake',
+      addDays(today, -1),
+    )
 
-    await saveSerp(keywordId, 'fake', tomorrow, { organic: [], aiOverview: null })
+    await saveSerp(keywordId, 'fake', today, { organic: [], aiOverview: null })
     const res = await client.get(`/api/brands/${brand.id}/serp`)
 
     const row = res.json.rows.find((r: { promptId: string }) => r.promptId === keywordId)
     expect(row.serp).toMatchObject({
-      searchedOn: tomorrow,
+      searchedOn: today,
       organicCount: 0,
       brandRank: { rank: null, matchedDomain: 'maru.example.com' },
     })

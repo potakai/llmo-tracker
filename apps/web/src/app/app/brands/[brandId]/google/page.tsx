@@ -215,7 +215,14 @@ function SerpCells(props: {
     competitors,
   )
   const cited = serp.citedInAiOverview
-    ? siteMatchText(serp.citedInAiOverview, { brandDomain: props.brandDomain, competitors })
+    ? siteMatchText(
+        serp.citedInAiOverview,
+        { brandDomain: props.brandDomain, competitors },
+        {
+          siteCount: serp.citedInAiOverview.referenceCount,
+          unreadable: '引用元のサイトを読み取れなかった',
+        },
+      )
     : null
   return (
     <>

@@ -7,7 +7,7 @@ import {
   serpResult,
 } from '@llmo/db'
 import { type ParsedSerpFeatures, parseSerpFeatures } from '@llmo/serp'
-import { and, asc, eq, gte, inArray } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, lte } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import {
   type AiOverviewStats,
@@ -40,13 +40,13 @@ export async function brandSitesOf(
   return { brandDomain: found.domain, competitors }
 }
 
-/** 直近の、取れた検索結果（キーワード×日）。serpMode が live なら、フェイクの結果は使わない */
+/** 範囲の日の、取れた検索結果（キーワード×日）。serpMode が live なら、フェイクの結果は使わない */
 async function recentResults(
   organizationId: string,
   brandId: string,
   promptIds: string[],
   serpMode: SerpMode,
-  since: string,
+  range: { since: string; until: string },
 ) {
   if (promptIds.length === 0) return []
   return db
@@ -63,7 +63,8 @@ async function recentResults(
         eq(prompt.brandId, brandId),
         inOrganization(prompt.brandId, organizationId),
         eq(serpResult.status, 'succeeded'),
-        gte(serpResult.searchedOn, since),
+        gte(serpResult.searchedOn, range.since),
+        lte(serpResult.searchedOn, range.until),
         serpMode === 'live' ? eq(serpResult.mode, 'live') : undefined,
       ),
     )
@@ -136,13 +137,10 @@ export async function getSerpRecentInsights(
   input: { promptIds: string[]; sites: BrandSites; serpMode: SerpMode; today: string },
 ): Promise<SerpRecentInsights> {
   const since = addDays(input.today, -(SERP_RECENT_DAYS - 1))
-  const results = await recentResults(
-    organizationId,
-    brandId,
-    input.promptIds,
-    input.serpMode,
+  const results = await recentResults(organizationId, brandId, input.promptIds, input.serpMode, {
     since,
-  )
+    until: input.today,
+  })
   const referenceDomains = await referenceDomainsOf(
     organizationId,
     brandId,
