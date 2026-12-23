@@ -19,6 +19,8 @@ export default defineConfig({
   test: {
     include: ['test/**/*.test.ts'],
     globalSetup: ['test/global-setup.ts'],
+    // 外へのネットワーク接続を止める（許可するのは localhost とテスト用 DB だけ）
+    setupFiles: ['@llmo/testing/setup'],
     // アプリのコードからはテスト用DBが DATABASE_URL に見える
     env: {
       DATABASE_URL: testDatabaseUrl,
