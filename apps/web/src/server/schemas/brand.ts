@@ -145,3 +145,14 @@ export const metricsQuery = z.object({
   q: z.uuid().optional(),
 })
 export type MetricsQuery = z.infer<typeof metricsQuery>
+
+/** Google との比較のキーワードの詳細の期間（30・90 日） */
+export const keywordDetailQuery = z.object({
+  days: z.coerce
+    .number()
+    .int()
+    .refine((d): d is 30 | 90 => d === 30 || d === 90, {
+      error: '期間は 30・90 日から選んでください',
+    })
+    .default(30),
+})

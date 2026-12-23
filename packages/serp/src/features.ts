@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { STATUS } from './dataforseo-constants'
 
 /**
  * 検索結果の、自然検索と AI による概要以外の枠（SERP features）。
@@ -34,7 +35,11 @@ export type ParsedSerpFeatures = {
   peopleAlsoAsk: string[]
 }
 
-const resultSchema = z.object({ items: z.array(z.unknown()).nullish() })
+const resultSchema = z.object({
+  items: z.array(z.unknown()).nullish(),
+  items_count: z.unknown().optional(),
+  status_code: z.unknown().optional(),
+})
 
 const featureItemSchema = z.object({
   type: z.enum(SERP_FEATURE_KINDS),
@@ -58,7 +63,9 @@ const peopleAlsoAskElementSchema = z.object({
  */
 export function parseSerpFeatures(result: unknown): ParsedSerpFeatures {
   const parsed = resultSchema.safeParse(result)
-  if (!parsed.success) return { readable: false, features: [], peopleAlsoAsk: [] }
+  if (!parsed.success || !isReadableShape(parsed.data)) {
+    return { readable: false, features: [], peopleAlsoAsk: [] }
+  }
   const items = parsed.data.items ?? []
   // 外のデータは件数が分からないので、引数への展開（push(...list)）は使わず 1 件ずつ足す
   const byKind = new Map<SerpFeatureKind, Set<string>>()
@@ -79,6 +86,25 @@ export function parseSerpFeatures(result: unknown): ParsedSerpFeatures {
     features: [...byKind].map(([kind, domains]) => ({ kind, domains: [...domains] })),
     peopleAlsoAsk: [...questions],
   }
+}
+
+/**
+ * 結果として読める形か（形が変わったら、「枠が出なかった」と言わないため）。
+ * - items に項目があれば、種類（type）のある項目が 1 つでもあること
+ * - items が空なら、0 件だと分かること：件数（items_count）が 0、items が明示されている（null・空の配列）、
+ *   または検索結果 0 件（40102）のときに保存するタスクそのもの
+ */
+function isReadableShape(result: z.infer<typeof resultSchema>): boolean {
+  const items = result.items ?? []
+  if (items.length > 0) {
+    return items.some((item) => {
+      const type = typeOf(item)
+      return typeof type === 'string' && type !== ''
+    })
+  }
+  if (result.items_count !== undefined) return result.items_count === 0
+  if (result.items !== undefined) return true
+  return result.status_code === STATUS.NO_SEARCH_RESULTS
 }
 
 /**

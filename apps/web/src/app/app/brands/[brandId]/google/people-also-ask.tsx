@@ -2,8 +2,16 @@
 
 import { useState } from 'react'
 import { api } from '@/lib/api-client'
-import type { PeopleAlsoAskQuestion } from '@/lib/people-also-ask'
+import type { PeopleAlsoAskQuestion, PeopleAlsoAskStatus } from '@/lib/people-also-ask'
 import { useAction } from '@/lib/use-action'
+
+const EMPTY_MESSAGE: Record<PeopleAlsoAskStatus, string> = {
+  listed: '',
+  noQuestions: '「他の人はこちらも質問」は出ましたが、質問文を読み取れませんでした。',
+  unreadable: '直近の検索結果は、形が想定と違うため読み取れませんでした。',
+  noResults: 'まだ検索結果がありません（毎朝取ります）。',
+  none: '直近の検索結果では、「他の人はこちらも質問」は出ませんでした。',
+}
 
 /**
  * 「他の人はこちらも質問」に出た質問文の一覧。AI に聞く質問として、そのまま追加できる
@@ -12,6 +20,8 @@ import { useAction } from '@/lib/use-action'
 export function PeopleAlsoAsk(props: {
   brandId: string
   questions: PeopleAlsoAskQuestion[]
+  /** 質問文がないときに、なぜないか（枠が出なかった・読み取れなかった） */
+  status: PeopleAlsoAskStatus
   /** 形が想定と違い、読み取れなかった検索結果がある */
   hasUnreadable?: boolean
   /** 追加できない理由（デモ・質問が上限まであるなど） */
@@ -51,15 +61,13 @@ export function PeopleAlsoAsk(props: {
           {error}
         </p>
       )}
-      {props.hasUnreadable && (
+      {props.hasUnreadable && props.status !== 'unreadable' && (
         <p className="text-xs text-ink-soft">
           形が想定と違い、読み取れなかった検索結果があります（そのキーワードの質問は出ていません）。
         </p>
       )}
       {props.questions.length === 0 ? (
-        <p className="text-sm text-ink-soft">
-          直近の検索結果では、「他の人はこちらも質問」は出ませんでした。
-        </p>
+        <p className="text-sm text-ink-soft">{EMPTY_MESSAGE[props.status]}</p>
       ) : (
         <ul
           aria-label="他の人はこちらも質問"

@@ -2,12 +2,13 @@ import Link from 'next/link'
 import { PROVIDER_LABEL, percent } from '@/components/labels'
 import { ownerNames, siteMatchText } from '@/components/serp-labels'
 import { loadSerpPolicy } from '@/lib/live-policies'
-import { peopleAlsoAskQuestions } from '@/lib/people-also-ask'
+import { peopleAlsoAskQuestions, peopleAlsoAskStatus } from '@/lib/people-also-ask'
 import { brandRankState, competitorRankState, type RankState, rankLabel } from '@/lib/serp-rank'
 import { loadBrandForPage } from '@/server/brand-page'
 import { getSerpComparison, type SerpComparisonRow, type SerpRow } from '@/server/queries/serp'
 import { MAX_ACTIVE_PROMPTS } from '@/server/schemas/brand'
 import { CitedDomains } from './cited-domains'
+import { GoogleAiGap } from './google-ai-gap'
 import { PeopleAlsoAsk } from './people-also-ask'
 import { SerpFeaturesTable } from './serp-features-table'
 
@@ -64,10 +65,17 @@ export default async function GooglePage({ params }: { params: Promise<{ brandId
       ) : (
         <>
           <ComparisonTable
+            brandId={brand.id}
             rows={rows}
             competitors={brand.competitors}
             brandDomain={brand.domain}
             recentDays={recentDays}
+          />
+          <GoogleAiGap
+            brandId={brand.id}
+            rows={rows}
+            brandDomain={brand.domain}
+            windowDays={windowDays}
           />
           <CitedDomains
             domains={citedDomains}
@@ -84,6 +92,7 @@ export default async function GooglePage({ params }: { params: Promise<{ brandId
               rows,
               brand.prompts.map((p) => p.text),
             )}
+            status={peopleAlsoAskStatus(rows)}
             hasUnreadable={rows.some((r) => r.serp?.featuresReadable === false)}
             disabledReason={
               isDemo
@@ -138,6 +147,7 @@ function DomainNotice(props: {
 }
 
 function ComparisonTable(props: {
+  brandId: string
   rows: SerpComparisonRow[]
   competitors: Competitor[]
   brandDomain: string | null
@@ -175,8 +185,13 @@ function ComparisonTable(props: {
         <tbody className="divide-y divide-rule">
           {rows.map((row) => (
             <tr key={row.promptId}>
-              <td className="px-4 py-2">
-                {row.text}
+              <td className="min-w-40 px-4 py-2">
+                <Link
+                  href={`/app/brands/${props.brandId}/google/${row.promptId}`}
+                  className="underline underline-offset-4"
+                >
+                  {row.text}
+                </Link>
                 {row.serp && (
                   <span className="num block text-xs text-ink-soft">
                     {row.serp.searchedOn} の検索結果

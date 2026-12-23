@@ -60,8 +60,8 @@ export type SerpComparisonRow = {
   serp: SerpRow | null
   /** 直近 recentDays 日の、AI による概要が出た日と、御社が引用された日 */
   recent: AiOverviewStats
-  /** 直近の AI の回答で、自社の名前が出た割合（回答がなければ null） */
-  ai: Record<Provider, { n: number; rate: number | null }>
+  /** 直近の AI の回答の数・自社の名前が出た数・その割合（回答がなければ割合は null） */
+  ai: Record<Provider, { n: number; mentioned: number; rate: number | null }>
 }
 
 /** ブランドのキーワードの質問（その組織のもの）。今も計測しているものだけ、登録順 */
@@ -118,7 +118,7 @@ async function latestSerpResults(
 }
 
 /** 検索の結果ごとの、自社・競合の扱い（その組織のブランドのものだけ） */
-async function entitiesOf(organizationId: string, brandId: string, serpResultIds: string[]) {
+export async function entitiesOf(organizationId: string, brandId: string, serpResultIds: string[]) {
   if (serpResultIds.length === 0) return []
   return db
     .select({
@@ -175,9 +175,9 @@ async function aiMentionCounts(
     .groupBy(response.promptId, response.provider)
 }
 
-type EntityRow = Awaited<ReturnType<typeof entitiesOf>>[number]
+export type EntityRow = Awaited<ReturnType<typeof entitiesOf>>[number]
 
-const savedRank = (e: EntityRow): SavedRank => ({
+export const savedRank = (e: EntityRow): SavedRank => ({
   rank: e.organicRank,
   matchedDomain: e.matchedDomain,
 })
@@ -291,7 +291,8 @@ export async function getSerpComparison(
       const ai = (provider: Provider) => {
         const row = counts.find((c) => c.promptId === p.id && c.provider === provider)
         const n = row?.n ?? 0
-        return { n, rate: wilsonInterval(row?.mentioned ?? 0, n).rate }
+        const mentioned = row?.mentioned ?? 0
+        return { n, mentioned, rate: wilsonInterval(mentioned, n).rate }
       }
       return {
         promptId: p.id,

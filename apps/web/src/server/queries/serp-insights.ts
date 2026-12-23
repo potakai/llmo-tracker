@@ -41,7 +41,7 @@ export async function brandSitesOf(
 }
 
 /** 範囲の日の、取れた検索結果（キーワード×日）。serpMode が live なら、フェイクの結果は使わない */
-async function recentResults(
+export async function serpResultsInRange(
   organizationId: string,
   brandId: string,
   promptIds: string[],
@@ -53,6 +53,8 @@ async function recentResults(
     .select({
       id: serpResult.id,
       promptId: serpResult.promptId,
+      searchedOn: serpResult.searchedOn,
+      organicCount: serpResult.organicCount,
       aiOverviewPresent: serpResult.aiOverviewPresent,
     })
     .from(serpResult)
@@ -68,14 +70,17 @@ async function recentResults(
         serpMode === 'live' ? eq(serpResult.mode, 'live') : undefined,
       ),
     )
+    .orderBy(asc(serpResult.searchedOn))
 }
 
-/** 検索結果ごとの、AI による概要の引用元のドメイン（その組織のブランドのものだけ） */
-async function referenceDomainsOf(organizationId: string, brandId: string, resultIds: string[]) {
-  if (resultIds.length === 0) return new Map<string, string[]>()
-  const rows = await db
+/** 検索結果の、AI による概要の引用元（その組織のブランドのものだけ。順番どおり） */
+export async function referencesOf(organizationId: string, brandId: string, resultIds: string[]) {
+  if (resultIds.length === 0) return []
+  return db
     .select({
       serpResultId: serpAiOverviewReference.serpResultId,
+      url: serpAiOverviewReference.url,
+      title: serpAiOverviewReference.title,
       domain: serpAiOverviewReference.domain,
     })
     .from(serpAiOverviewReference)
@@ -89,6 +94,15 @@ async function referenceDomainsOf(organizationId: string, brandId: string, resul
       ),
     )
     .orderBy(asc(serpAiOverviewReference.position))
+}
+
+/** 検索結果ごとの、AI による概要の引用元のドメイン */
+export async function referenceDomainsOf(
+  organizationId: string,
+  brandId: string,
+  resultIds: string[],
+): Promise<Map<string, string[]>> {
+  const rows = await referencesOf(organizationId, brandId, resultIds)
   const byResult = new Map<string, string[]>()
   for (const row of rows) {
     byResult.set(row.serpResultId, [...(byResult.get(row.serpResultId) ?? []), row.domain])
@@ -137,10 +151,16 @@ export async function getSerpRecentInsights(
   input: { promptIds: string[]; sites: BrandSites; serpMode: SerpMode; today: string },
 ): Promise<SerpRecentInsights> {
   const since = addDays(input.today, -(SERP_RECENT_DAYS - 1))
-  const results = await recentResults(organizationId, brandId, input.promptIds, input.serpMode, {
-    since,
-    until: input.today,
-  })
+  const results = await serpResultsInRange(
+    organizationId,
+    brandId,
+    input.promptIds,
+    input.serpMode,
+    {
+      since,
+      until: input.today,
+    },
+  )
   const referenceDomains = await referenceDomainsOf(
     organizationId,
     brandId,

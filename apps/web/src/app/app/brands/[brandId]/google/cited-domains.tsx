@@ -1,3 +1,4 @@
+import { SiteOwnerTag } from '@/components/site-owner-tag'
 import type { CitedDomain } from '@/lib/serp-sites'
 
 type Competitor = { id: string; name: string }
@@ -43,7 +44,7 @@ export function CitedDomains(props: {
                   <td className="num px-4 py-2 text-right">{d.rank}位</td>
                   <td className={`px-4 py-2 ${d.owner?.kind === 'brand' ? 'font-bold' : ''}`}>
                     {d.domain}
-                    <OwnerTag owner={d.owner} competitors={competitors} />
+                    <SiteOwnerTag owner={d.owner} competitors={competitors} />
                   </td>
                   <td className="num px-4 py-2 text-right">{d.count} 回</td>
                   <td className="num px-4 py-2 text-right">{d.keywordCount}</td>
@@ -58,21 +59,5 @@ export function CitedDomains(props: {
         回）。上位に入っていなくても、御社のサイトが引用されていれば最後に順位を出しています。
       </p>
     </section>
-  )
-}
-
-function OwnerTag(props: { owner: CitedDomain['owner']; competitors: Competitor[] }) {
-  const { owner } = props
-  if (!owner) return null
-  const label =
-    owner.kind === 'brand'
-      ? '御社'
-      : (props.competitors.find((c) => c.id === owner.id)?.name ?? '競合')
-  return (
-    <span
-      className={`ml-2 rounded-full px-2 py-0.5 text-xs ${owner.kind === 'brand' ? 'bg-own-soft' : 'bg-paper'}`}
-    >
-      {owner.kind === 'brand' ? label : `競合：${label}`}
-    </span>
   )
 }

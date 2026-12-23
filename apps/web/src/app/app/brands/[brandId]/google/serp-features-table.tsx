@@ -22,6 +22,10 @@ export function SerpFeaturesTable(props: { rows: SerpComparisonRow[]; sites: Bra
       </p>
       {withSerp.length === 0 ? (
         <p className="text-sm text-ink-soft">まだ検索結果がありません（毎朝取ります）。</p>
+      ) : withSerp.every((r) => r.serp?.featuresReadable === false) ? (
+        <p className="text-sm text-ink-soft">
+          直近の検索結果は、形が想定と違うため読み取れませんでした。
+        </p>
       ) : kinds.length === 0 ? (
         <p className="text-sm text-ink-soft">
           直近の検索結果では、ほかの枠は出ませんでした。
