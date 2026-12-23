@@ -72,6 +72,11 @@ export function toKeywordTrendRows(
 }
 
 export type KeywordOverviewSummary = AiOverviewStats & {
+  /**
+   * AI による概要が出て、名前が出たかを判定できた日数（名前が出た割合の分母）。
+   * 本文を読めずに判定していない日は入れない
+   */
+  judgedDays: number
   /** AI による概要の本文に、自社の名前が出た日数 */
   namedDays: number
 }
@@ -89,6 +94,7 @@ export function keywordOverviewSummary(
   return {
     days: stats.days,
     aiOverviewDays: stats.aiOverviewDays,
+    judgedDays: days.filter((d) => d.aiOverviewPresent && d.brandNamed !== null).length,
     namedDays: days.filter((d) => d.aiOverviewPresent && d.brandNamed === true).length,
     citableDays: stats.citableDays,
     brandCitedDays: stats.brandCitedDays,

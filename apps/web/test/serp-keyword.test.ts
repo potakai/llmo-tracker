@@ -78,6 +78,7 @@ describe('getSerpKeywordDetail', () => {
     expect(detail?.summary).toEqual({
       days: 2,
       aiOverviewDays: 1,
+      judgedDays: 1,
       namedDays: 1,
       citableDays: 1,
       brandCitedDays: 1,

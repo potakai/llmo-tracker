@@ -79,13 +79,16 @@ describe('keywordOverviewSummary', () => {
         { aiOverviewPresent: true, brandNamed: true, referenceDomains: ['www.maru.example.com'] },
         { aiOverviewPresent: true, brandNamed: false, referenceDomains: ['hikaku.example'] },
         { aiOverviewPresent: true, brandNamed: true, referenceDomains: [] },
+        // 本文を読めず、名前が出たか判定していない日は、名前の分母に入れない
+        { aiOverviewPresent: true, brandNamed: null, referenceDomains: [] },
         { aiOverviewPresent: false, brandNamed: null, referenceDomains: [] },
       ],
       'maru.example.com',
     )
     expect(summary).toEqual({
-      days: 4,
-      aiOverviewDays: 3,
+      days: 5,
+      aiOverviewDays: 4,
+      judgedDays: 3,
       namedDays: 2,
       citableDays: 2,
       brandCitedDays: 1,

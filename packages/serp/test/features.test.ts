@@ -124,7 +124,7 @@ describe('parseSerpFeatures', () => {
     })
   })
 
-  it('形の違う結果（null・items がない・配列でない）では落ちずに空にする', () => {
+  it('形の違う結果（null・入れ物が違う・配列でない）では落ちずに空にし、読めなかったと分かる', () => {
     // 結果として読めない形は、「枠が出なかった」と区別する
     const unreadable = { readable: false, features: [], peopleAlsoAsk: [] }
     expect(parseSerpFeatures(null)).toEqual(unreadable)
@@ -135,9 +135,15 @@ describe('parseSerpFeatures', () => {
     // 件数があるのに items がない、項目がどれも項目の形でない（種類がない）結果も、読めないとする
     expect(parseSerpFeatures({ items_count: 10, items: null })).toEqual(unreadable)
     expect(parseSerpFeatures({ items: [null, 123, { unexpected: true }] })).toEqual(unreadable)
+    expect(parseSerpFeatures({ items_count: '3', items: null })).toEqual(unreadable)
+    expect(parseSerpFeatures({ items: [{ type: '' }] })).toEqual(unreadable)
+    // items も件数も、0 件の印（status_code 40102）もない結果（入れ物の形が違う）
+    expect(parseSerpFeatures({ result: [{ items: [] }] })).toEqual(unreadable)
+    expect(parseSerpFeatures({})).toEqual(unreadable)
     // 検索結果が 0 件の結果（items がない・null）は、読めたうえで枠なし
     const empty = { readable: true, features: [], peopleAlsoAsk: [] }
-    expect(parseSerpFeatures({})).toEqual(empty)
+    // 検索結果 0 件（40102）のときに保存するタスクそのもの
+    expect(parseSerpFeatures({ id: 't', status_code: 40102, result: null })).toEqual(empty)
     expect(parseSerpFeatures({ items: null })).toEqual(empty)
     expect(parseSerpFeatures({ items_count: 0, items: null })).toEqual(empty)
     expect(parseSerpFeatures({ items: [] })).toEqual(empty)

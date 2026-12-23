@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { STATUS } from './dataforseo-constants'
 
 /**
  * 検索結果の、自然検索と AI による概要以外の枠（SERP features）。
@@ -37,6 +38,7 @@ export type ParsedSerpFeatures = {
 const resultSchema = z.object({
   items: z.array(z.unknown()).nullish(),
   items_count: z.unknown().optional(),
+  status_code: z.unknown().optional(),
 })
 
 const featureItemSchema = z.object({
@@ -87,15 +89,22 @@ export function parseSerpFeatures(result: unknown): ParsedSerpFeatures {
 }
 
 /**
- * 結果として読める形か。次のときは、形が変わったとみなして読めないとする
- * - 件数（items_count）が 1 以上なのに、items がない
- * - items があるのに、どの項目にも種類（type）がない
+ * 結果として読める形か（形が変わったら、「枠が出なかった」と言わないため）。
+ * - items に項目があれば、種類（type）のある項目が 1 つでもあること
+ * - items が空なら、0 件だと分かること：件数（items_count）が 0、items が明示されている（null・空の配列）、
+ *   または検索結果 0 件（40102）のときに保存するタスクそのもの
  */
 function isReadableShape(result: z.infer<typeof resultSchema>): boolean {
   const items = result.items ?? []
-  const count = typeof result.items_count === 'number' ? result.items_count : 0
-  if (items.length === 0) return count === 0
-  return items.some((item) => typeof typeOf(item) === 'string')
+  if (items.length > 0) {
+    return items.some((item) => {
+      const type = typeOf(item)
+      return typeof type === 'string' && type !== ''
+    })
+  }
+  if (result.items_count !== undefined) return result.items_count === 0
+  if (result.items !== undefined) return true
+  return result.status_code === STATUS.NO_SEARCH_RESULTS
 }
 
 /**

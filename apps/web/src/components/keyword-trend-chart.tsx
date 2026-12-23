@@ -28,6 +28,8 @@ export function KeywordTrendChart(props: {
 }) {
   const { rows, competitors } = props
   const dot = { r: 2.5 }
+  // 言及率も点を打つ（回答が 1 日分しかなくても見えるように）
+  const rateDot = { r: 1.5 }
   return (
     <div className="h-80 w-full">
       <ResponsiveContainer>
@@ -113,7 +115,7 @@ export function KeywordTrendChart(props: {
             name="ChatGPT の言及率"
             stroke="var(--color-openai)"
             strokeDasharray="5 3"
-            dot={false}
+            dot={rateDot}
             connectNulls={false}
             isAnimationActive={false}
           />
@@ -123,7 +125,7 @@ export function KeywordTrendChart(props: {
             name="Gemini の言及率"
             stroke="var(--color-gemini)"
             strokeDasharray="5 3"
-            dot={false}
+            dot={rateDot}
             connectNulls={false}
             isAnimationActive={false}
           />

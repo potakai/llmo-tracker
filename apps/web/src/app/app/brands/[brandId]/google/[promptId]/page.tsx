@@ -115,8 +115,8 @@ function OverviewSummary(props: {
     },
     {
       label: 'AI による概要に御社の名前が出た日',
-      value: rate(summary.namedDays, summary.aiOverviewDays),
-      note: `AI による概要が出た ${summary.aiOverviewDays} 日のうち ${summary.namedDays} 日`,
+      value: rate(summary.namedDays, summary.judgedDays),
+      note: `本文を読み取れた ${summary.judgedDays} 日のうち ${summary.namedDays} 日`,
     },
     {
       label: 'AI による概要に御社のサイトが引用された日',
