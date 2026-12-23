@@ -10,6 +10,7 @@ ChatGPT / Gemini に登録した質問を毎日投げ、回答の中で自社と
 - `packages/db`：Drizzle のスキーマ・マイグレーション
 - `packages/llm`：AI の呼び出し（OpenAI / Gemini / フェイク）と、回答からの言及の抽出
 - `packages/serp`：DataForSEO（Google の検索順位と AI による概要）の呼び出し（本物 / フェイク）と、結果の取り出し
+- `packages/testing`：テストの共通の setup（外へのネットワーク接続を止める）
 - `packages/runner`：実行（run）の作成と処理、毎日の run の作成、止まった run の回収、Google の検索結果の取得と保存
 - `apps/web/src/inngest`：Inngest の関数（`/api/inngest` で公開）。中身は `packages/runner` を呼ぶだけにして、ロジックとテストは runner に置く
 
@@ -35,6 +36,7 @@ pnpm inngest:dev    # Inngest の開発サーバー（RUN_DISPATCH=inngest と I
 - **スキーマを変えたら `pnpm db:generate` でマイグレーションを作り、`packages/db/drizzle/` ごとコミット**する。生成された SQL は手で書き換えない（既存のデータを直す必要があるときだけ、SQL の先頭に追記して理由をコメントする）
 - `packages/db/src/schema/auth.ts` は Better Auth の生成物。手で編集せず `pnpm auth:generate` で作り直す
 - **本物の AI API は叩かない**。開発・テストは `LLM_MODE=fake`。`LLM_MODE=live` や `pnpm ask` は費用がかかるので、人に頼まれたときだけ
+- テストからは外へのネットワーク接続を止めている（`packages/testing` の `@llmo/testing/setup`。通すのは localhost・127.0.0.1・::1 とテスト用 DB の接続先だけ）。外に出ようとすると、エラーを握りつぶしてもそのテストが落ちる。テストを流すパッケージを足したら、`vitest.config.ts` の `setupFiles` に入れる
 - **本物の DataForSEO も叩かない**。開発・テストは `SERP_MODE` を未設定（フェイク）にする。DataForSEO を使う場所では `createSerpPolicy(env, grants)` を通す（本物は `SERP_MODE=live` かつ、管理者の画面で本物にした組織か `LIVE_ORGANIZATION_IDS` の組織だけ）
 - AI のプロバイダーや抽出器を新しく使う場所では、`createProvidersFromEnv` を直接呼ばず `createLlmPolicy(env).llmFor(organizationId)` を通す（本物の AI は、管理者の画面で本物にした組織か `LIVE_ORGANIZATION_IDS` の組織だけ）
 - **本物を使う許可は DB にあり、プロセスの途中で変わる**。Web では `apps/web/src/lib/live-policies.ts` の `load*Policy()` を、ジョブのステップ・リクエストの最初に 1 回呼んで使う（ポリシーをモジュールに置いて使い回さない。質問やページごとに DB を読まない）
