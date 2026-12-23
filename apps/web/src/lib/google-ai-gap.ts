@@ -25,7 +25,11 @@ export type GoogleAiGapInput = {
   ai: { n: number; mentioned: number }
 }
 
-/** Google で上位か。ドメイン未設定・未計測・結果がなければ null（判定できない） */
+/**
+ * Google で上位か。ドメイン未設定・未計測・結果がなければ null（判定できない）。
+ * 取れた自然検索が 10 件より少ない日（AI による概要などが枠を使った日）に見つからなければ、圏外とする。
+ * 取れた件数が、その日の検索結果の 1 ページ目の自然検索のすべてなので、1 ページ目には出ていない
+ */
 function isGoogleTop(state: RankState | null): boolean | null {
   if (!state) return null
   if (state.kind === 'ranked') return state.rank <= GOOGLE_TOP_RANK

@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { PROVIDER_LABEL, percent } from '@/components/labels'
 import { ownerNames, siteMatchText } from '@/components/serp-labels'
 import { loadSerpPolicy } from '@/lib/live-policies'
-import { peopleAlsoAskQuestions } from '@/lib/people-also-ask'
+import { peopleAlsoAskQuestions, peopleAlsoAskStatus } from '@/lib/people-also-ask'
 import { brandRankState, competitorRankState, type RankState, rankLabel } from '@/lib/serp-rank'
 import { loadBrandForPage } from '@/server/brand-page'
 import { getSerpComparison, type SerpComparisonRow, type SerpRow } from '@/server/queries/serp'
@@ -92,6 +92,7 @@ export default async function GooglePage({ params }: { params: Promise<{ brandId
               rows,
               brand.prompts.map((p) => p.text),
             )}
+            status={peopleAlsoAskStatus(rows)}
             hasUnreadable={rows.some((r) => r.serp?.featuresReadable === false)}
             disabledReason={
               isDemo

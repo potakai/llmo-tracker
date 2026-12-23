@@ -50,9 +50,11 @@ export function GoogleAiGap(props: {
         Google と AI のずれ
       </h3>
       <p className="max-w-3xl text-sm leading-relaxed text-ink-soft">
-        キーワードを、直近の Google の検索順位（{GOOGLE_TOP_RANK}
-        位までを上位）と、直近{props.windowDays}日の ChatGPT・Gemini の回答で御社の名前が出たか（1
-        件でも出たら言及あり）で、4 つに分けました。
+        キーワードを、直近の Google の検索順位と、直近{props.windowDays}日の ChatGPT・Gemini
+        の回答で御社の名前が出たか（1 件でも出たら言及あり）で、4 つに分けました。「Google
+        上位」は、毎朝取っている上位（{GOOGLE_TOP_RANK}
+        位まで）に入ったことです。AI による概要などが枠を使って自然検索が {GOOGLE_TOP_RANK}
+        件より少ない日は、取れた件数（＝検索結果の 1 ページ目）に入っていなければ「圏外」とします。
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
         {GOOGLE_AI_QUADRANTS.map((quadrant) => (

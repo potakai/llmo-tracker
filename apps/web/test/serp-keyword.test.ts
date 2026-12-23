@@ -96,6 +96,28 @@ describe('getSerpKeywordDetail', () => {
     })
   })
 
+  it('上位 10 件には、順位が 10 位までのものだけを出す（生の結果に 11 位以下が混ざっていても）', async () => {
+    const { organizationId, brand, keywordId } = await setupBrandWithSerp('kw-detail-top10')
+    const tomorrow = addDays(todayInTokyo(), 1)
+    const organic = (rank: number) => ({
+      type: 'organic',
+      rank_group: rank,
+      rank_absolute: rank + 1,
+      domain: `r${rank}.example`,
+      url: `https://r${rank}.example/`,
+    })
+    await saveSerp(keywordId, 'fake', tomorrow, SERP, {
+      items: [organic(12), organic(3), organic(11), organic(1)],
+    })
+
+    const detail = await getSerpKeywordDetail(organizationId, brand.id, keywordId, {
+      ...FAKE,
+      today: tomorrow,
+    })
+
+    expect(detail?.latest?.organic.map((o) => o.rank)).toEqual([1, 3])
+  })
+
   it('90 日を選ぶと 90 日分の行を返す', async () => {
     const { organizationId, brand, keywordId } = await setupBrandWithSerp('kw-detail-90')
     const detail = await getSerpKeywordDetail(organizationId, brand.id, keywordId, {

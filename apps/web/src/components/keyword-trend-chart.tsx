@@ -20,7 +20,7 @@ const COMPETITOR_COLORS = ['#7a8aa8', '#9cc3ec', '#c48a6a', '#8fb98a', '#b48ac4'
 
 /**
  * キーワード 1 つの推移。左の軸が Google の順位（上が 1 位）、右の軸が ChatGPT・Gemini の言及率（%）。
- * 順位は上位に入った日だけ点を打ち、入っていない日は線を切る
+ * 順位は上位に入った日だけ点を打ち、入っていない日は線を切る。言及率も、回答がない日は線を切る
  */
 export function KeywordTrendChart(props: {
   rows: KeywordTrendRow[]
@@ -112,7 +112,7 @@ export function KeywordTrendChart(props: {
             stroke="var(--color-openai)"
             strokeDasharray="5 3"
             dot={false}
-            connectNulls
+            connectNulls={false}
             isAnimationActive={false}
           />
           <Line
@@ -122,7 +122,7 @@ export function KeywordTrendChart(props: {
             stroke="var(--color-gemini)"
             strokeDasharray="5 3"
             dot={false}
-            connectNulls
+            connectNulls={false}
             isAnimationActive={false}
           />
         </ComposedChart>

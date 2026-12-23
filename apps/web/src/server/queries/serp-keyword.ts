@@ -173,10 +173,10 @@ async function latestSerp(
   sites: BrandSites,
 ): Promise<KeywordLatestSerp> {
   const body = await serpBodyOf(organizationId, brandId, result.id)
+  // 順位で絞る（生の結果に 11 位以下が混ざっていても、上位 10 件だけを出す）
   const organic = parseSerpResult(body?.raw)
-    .organic.slice()
+    .organic.filter((o) => o.rank <= TOP_ORGANIC_COUNT)
     .sort((a, b) => a.rank - b.rank)
-    .slice(0, TOP_ORGANIC_COUNT)
   return {
     searchedOn: result.searchedOn,
     organicCount: result.organicCount,
